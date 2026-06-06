@@ -1,0 +1,23 @@
+# Jarvis Phase 0 dependencies.
+#
+# IMPORTANT: use Python 3.11. openWakeWord has a known break on 3.13+, and the
+# voice stack is happiest on 3.11. Also install OUTSIDE pip:
+#   - espeak-ng        (system binary; Kokoro's phonemizer backend)
+#   - Ollama           (https://ollama.com)  then:  ollama pull llama3.1:8b
+#
+# For GPU acceleration, install the CUDA build of torch for your card before/after
+# this file (see https://pytorch.org). CPU works too, just slower.
+
+# Newer RealtimeSTT splits the STT engine and VAD into optional installs:
+#   - faster-whisper : the transcription engine (RealtimeSTT[faster-whisper])
+#   - silero-vad     : voice-activity detection; the pip package ships the model,
+#                      which avoids RealtimeSTT's interactive torch.hub trust prompt.
+RealtimeSTT[faster-whisper]
+faster-whisper
+silero-vad
+openwakeword
+ollama
+sounddevice
+numpy
+kokoro>=0.9.4
+soundfile

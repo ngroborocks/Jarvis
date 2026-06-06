@@ -1,0 +1,88 @@
+# CLAUDE.md — Project Jarvis
+
+Persistent build instructions for Claude Code. Read this fully at the start of every session.
+This is a **phased** build: do only the phase I name, then stop for me to test on hardware.
+
+---
+
+## What we're building
+
+A local-first, voice-driven assistant for Neil. Always-on local brain handles wake word,
+conversation, and voice; heavy coding/agent jobs are dispatched to Claude Code headless. It
+can drive apps that have no API, learn routines, and be killed instantly.
+
+## Decisions (already made — don't re-litigate, but tell me if one looks wrong)
+
+- **Heavy agent jobs:** HYBRID. Local model is the always-on brain; dispatch big coding tasks
+  to Claude Code / Claude Agent SDK headless.
+- **Local model:** start with `llama3.1:8b` via Ollama. (Easy to swap later.)
+- **Persona:** concise, dry, helpful — "Jarvis." Addresses Neil as "sir" (occasionally "Neil" for emphasis). No markdown/lists/emojis in spoken replies.
+- **OS:** Windows (kill switches via AutoHotkey v2).
+- **Language:** Python 3.11+.
+
+## Architecture
+
+Everything runs under one **Supervisor** process that owns all children and holds the kill
+paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent dispatch.
+
+## HARD RULES (do not violate)
+
+1. **Kill switches never route through the LLM.** The Supervisor handles them directly so they
+   work even if the model is busy or hung.
+2. **Never send mouse/keyboard input *into* Valorant** (Vanguard anti-cheat). You may launch the
+   game and drive OBS/browser only.
+3. **Never commit secrets.** API keys live in `.env` (gitignored). Read them at runtime.
+4. **Don't trust your memory for fast-moving voice libraries** (RealtimeSTT, Kokoro). Verify
+   calls against current docs, or isolate them behind a function and flag them for Mick to test.
+5. **Mute the mic while TTS is playing** (or the wake word triggers on Jarvis's own voice).
+6. **Web search is gated:** never in the default toolset; only on an explicit trigger.
+7. Plan before coding; commit when a phase works; **stop after each phase**.
+
+## Components
+
+- **GPU launcher:** detect GPUs via `nvidia-smi`; assign roles (1 card = shared; 2+ = biggest
+  card runs LLM, smallest runs voice stack). Auto-adapts when cards are added.
+- **Voice:** wake word (openWakeWord / "Hey Jarvis") → faster-whisper STT → LLM → Kokoro TTS,
+  streamed, with barge-in interruption.
+- **Brain:** Ollama client, persona system prompt, working memory in RAM.
+- **Memory (three tiers):** working (RAM, wiped by FORGET, appended to `journal.md`) ·
+  routines/skills (persistent config, NOT wiped by FORGET) · optional long-term vector store.
+- **Agent dispatch:** fire headless Claude Code jobs; notify-on-done hook (desktop + optional
+  phone via ntfy/Pushover); budget cap so runaway jobs can't rack up cost.
+- **Tools:** Playwright (browser), obs-websocket (OBS), gated web search, screen capture,
+  background/window-targeted input injection for no-API apps.
+- **Routines:** named rules like `on launch_valorant → also open_twitch_chat`; teaching a step
+  appends to the routine; persists across FORGET.
+- **Kill switches:** STOP (`Ctrl+Alt+Space`, interrupt + cut speech, keep memory) ·
+  FORGET-ALL (hold `Ctrl+Alt+Shift+K` 2s, wipe working memory, keep journal+routines) ·
+  optional PURGE (guarded, deletes journal + long-term + cuts network).
+
+## Build phases — do ONE per session, then stop
+
+- **Phase 0 — Talk loop + GPU launcher.** Foundation: wake → STT → LLM → TTS, plus auto-detect
+  launcher. Use the provided `jarvis_phase0.py` as the starting point. Set up repo + `.gitignore`.
+- **Phase 1 — The brakes.** Supervisor + both kill switches + `killswitch.ahk` + journal +
+  "reload from journal." Build before giving it any real power.
+- **Phase 2 — Claude dispatch.** Headless coding-job dispatch + notify-on-done + budget cap.
+  API key from `.env`.
+- **Phase 3 — Tools & routines.** Playwright + OBS + gated web search + routine engine +
+  the "livestream Valorant" chain.
+- **Phase 4 — Screen & macro.** Screen capture + input injection (or VM) for no-API apps.
+  Optional vision/screen understanding.
+- **Phase 5 — Flair.** HUD/translucent overlay, avatar + streaming, voice cloning.
+
+## Conventions
+
+- Modular: one concern per module; isolate each external service behind a function so it's
+  swappable. Type hints. Small, reviewable commits with clear messages.
+- `.gitignore`: `.venv/`, `__pycache__/`, `*.onnx`/model files, `.env`, `journal.md`, audio out.
+- After each phase: a short note in `README.md` on how to run/test that phase.
+
+## Repo structure (target)
+
+```
+jarvis/
+  supervisor.py    launcher.py    killswitch.ahk    .env.example
+  voice/   brain/   agents/   tools/   routines/   memory/
+README.md   CLAUDE.md
+```
