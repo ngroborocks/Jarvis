@@ -35,3 +35,32 @@ def think(user_text: str) -> str:
 def forget() -> None:
     """Wipe working memory but keep the persona (and the journal file on disk)."""
     del messages[1:]
+
+
+def reload_journal() -> str:
+    """
+    Read journal.md back into working memory as injected history.
+
+    Recovery path after an accidental FORGET. Does NOT call the LLM —
+    it only touches the messages list and the journal file (CLAUDE.md rule #1).
+    Returns a short status string suitable for speaking aloud.
+    """
+    import os
+    if not os.path.exists(JOURNAL):
+        return "No journal found, sir."
+    with open(JOURNAL, encoding="utf-8") as f:
+        content = f.read().strip()
+    if not content:
+        return "The journal is empty, sir."
+    # Inject the journal as a conversation recap so the LLM has the context on
+    # the next think() call. Uses a user+assistant pair so it fits naturally into
+    # the messages format without requiring a persona change.
+    messages.append({
+        "role": "user",
+        "content": f"[Journal reload] Here is our conversation history:\n{content}",
+    })
+    messages.append({
+        "role": "assistant",
+        "content": "Understood, sir. I've reloaded the conversation history from the journal.",
+    })
+    return "Journal reloaded, sir."

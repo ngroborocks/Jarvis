@@ -1,21 +1,12 @@
-#!/usr/bin/env python3
 """
-Jarvis launcher (Phase 0).
+GPU detection and role assignment utilities.
 
-Detects GPUs on every startup, assigns roles (1 card = shared; 2+ = biggest runs
-the LLM, smallest runs the voice stack), then builds the voice pieces and runs
-the wake -> STT -> LLM -> TTS loop.
-
-Run:
-    python launcher.py        (or:  python jarvis_phase0.py)
-    -> say "Hey Jarvis", then talk. Ctrl+C to quit.
+Used by supervisor.py on every startup. Kept as a pure utility module
+(no main(), no imports of voice/brain) so it stays dependency-light and
+can be imported from tests or future tooling without side-effects.
 """
 
 import subprocess
-import threading
-
-from killswitch import watch_killswitch
-from voice import stt, tts, loop
 
 
 # ---------------------------------------------------------------------------
@@ -53,44 +44,16 @@ def assign_roles(gpus):
             "note": "LLM on biggest card, voice on smallest"}
 
 
-def print_llm_pinning(roles, gpus):
+def print_llm_pinning(roles, gpus) -> None:
     """
-    Explain how to actually pin the LLM to its card.
+    Print a hint about pinning the LLM to its assigned card.
 
-    The voice stack runs IN THIS PROCESS, so we pin it directly via the STT/TTS
-    gpu index (see stt.make_recorder / tts.make_speaker) and must NOT touch this
-    process's CUDA_VISIBLE_DEVICES - doing so would hide the voice card and remap
-    indices. Ollama, by contrast, runs as a SEPARATE server, so it can only be
-    pinned by setting CUDA_VISIBLE_DEVICES on the Ollama server before it starts.
-    Phase 0 just prints the recommendation; wiring it is a Phase-1 Supervisor job.
+    The voice stack runs IN THIS PROCESS and is pinned via the STT/TTS gpu_index
+    args. Ollama runs as a SEPARATE server, so it can only be pinned by setting
+    CUDA_VISIBLE_DEVICES before `ollama serve` starts — we can't do that from here.
+    The Supervisor prints this hint; actually wiring it is a future ops task.
     """
     if not gpus or roles["llm"] == roles["voice"]:
-        return  # CPU-only or single shared card: nothing to pin.
-    print(f"[hint] To pin the LLM to GPU {roles['llm']}, start the Ollama server with "
+        return
+    print(f"[hint] To pin the LLM to GPU {roles['llm']}, start Ollama with "
           f"CUDA_VISIBLE_DEVICES={roles['llm']} (e.g. set it, then `ollama serve`).")
-
-
-# ---------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------
-def main():
-    gpus = detect_gpus()
-    roles = assign_roles(gpus)
-    print(f"GPUs: {gpus or 'none'}")
-    print(f"Roles: {roles}")
-    print_llm_pinning(roles, gpus)
-    print()
-
-    threading.Thread(target=watch_killswitch, daemon=True).start()
-
-    speak = tts.make_speaker(roles["voice"])
-    recorder = stt.make_recorder(roles["voice"])
-    with recorder:                       # ensures the recorder shuts down cleanly
-        loop.run(recorder, speak)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\nbye")

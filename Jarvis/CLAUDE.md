@@ -69,7 +69,22 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
   the "livestream Valorant" chain.
 - **Phase 4 — Screen & macro.** Screen capture + input injection (or VM) for no-API apps.
   Optional vision/screen understanding.
-- **Phase 5 — Flair.** HUD/translucent overlay, avatar + streaming, voice cloning.
+- **Phase 5 — UI overlay.** A full-screen always-on-top black window (Electron or
+  Python tkinter/pygame) with:
+  - **Center:** animated cyan particle sphere that pulses/reacts when Jarvis is
+    listening, thinking, or speaking. Idle = slow drift. Listening = faster pulse.
+    Speaking = reactive animation.
+  - **Bottom center:** JARVIS logo text with neon cyan glow.
+  - **Top right:** status badge showing current state (ALWAYS LISTENING / PROCESSING /
+    SPEAKING).
+  - **Bottom center above logo:** conversation text display — last user message and
+    Jarvis reply, fading in.
+  - **Top left:** HUD panel showing GPU temp, VRAM usage, active model, and current
+    phase — green terminal-style monospace readout.
+  - **Style:** black background, cyan (#00FFFF) primary color, translucent panels,
+    no window chrome or borders.
+  - The UI reads state from a small JSON file or named pipe that the Python voice
+    loop writes to on each state change (listening / thinking / speaking / idle).
 
 ## Conventions
 
