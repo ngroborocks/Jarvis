@@ -47,7 +47,7 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
    **Enforcement:** the Jarvis project folder is protected at three layers:
    - **OS level:** Windows ACL sets the Jarvis folder to read-only for the
      runtime user account when Jarvis is running. (Applied manually via
-     `tools/lock_jarvis_folder.ps1`; undo with `tools/unlock_jarvis_folder.ps1` —
+     `scripts/lock_jarvis_folder.ps1`; undo with `scripts/unlock_jarvis_folder.ps1` —
      the Supervisor does not auto-toggle it, since a crash could leave it in an
      unpredictable state and the runtime and dev user are the same account.)
    - **Supervisor level:** `security/paths.py` maintains the protected root and

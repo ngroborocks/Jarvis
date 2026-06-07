@@ -49,9 +49,13 @@ def main() -> None:
     print()
 
     # --- agent dispatch status (Phase 2) ---
-    key_state = "set" if config.ANTHROPIC_API_KEY else "MISSING (dispatch disabled)"
+    if config.CLAUDE_AUTH_MODE == "api_key":
+        auth_state = ("api_key: set" if config.ANTHROPIC_API_KEY
+                      else "api_key: MISSING (dispatch disabled)")
+    else:
+        auth_state = "subscription (signed-in claude CLI)"
     print(f"[dispatch] Claude headless: model={config.CLAUDE_MODEL}, "
-          f"API key={key_state}")
+          f"bin={config.CLAUDE_BIN}, auth={auth_state}")
     print(f"[dispatch] Budget today: {budget.spent_today():.2f} / "
           f"{config.BUDGET_USD:.2f} USD"
           f"  (say 'Claude, <task>' to dispatch a job)")

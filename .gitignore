@@ -25,6 +25,9 @@ journal.md
 # --- Runtime ledgers ---
 agents_budget.json
 
+# --- Routines (user-taught, persist across FORGET; machine-specific) ---
+routines.json
+
 # --- Audio output & logs ---
 *.wav
 *.mp3

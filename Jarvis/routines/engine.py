@@ -1,0 +1,159 @@
+"""
+Routine engine (Phase 3A).
+
+Two jobs, both deterministic and LLM-free so behaviour is predictable:
+
+  1. TEACHING — a small, exact grammar to define/extend/remove routines by voice:
+       "when <trigger>, say <message>"      -> new routine (auto-named from trigger)
+       "create routine <name> when <trigger>, say <message>"
+       "add to <name>, say <message>"       -> append an action to <name>
+       "forget routine <name>" / "delete routine <name>"
+       "list routines" / "what routines do you have"
+     Teaching is intentionally structured (not free-form NL) so a misheard phrase
+     can't silently create junk. Richer NL teaching is a later enhancement.
+
+  2. MATCHING — if an utterance contains a routine's trigger phrase, run that
+     routine's actions in order via the tool registry and return a spoken summary.
+
+The voice loop calls `handle(text, speak)` BEFORE the LLM. It returns a string to
+speak if the utterance was a routine (taught or fired), or None to let the turn
+fall through to the LLM.
+"""
+
+import re
+
+from routines import store
+from tools import registry
+
+# --- teaching grammar (anchored, case-insensitive) ---------------------------
+# Trigger is GREEDY so it binds to the LAST " say " — otherwise a trigger that
+# itself contains "say" (e.g. "when I say good morning, say ...") matches the
+# wrong one. _norm_trigger() then cleans the captured phrase.
+_RE_CREATE_NAMED = re.compile(
+    r"^create routine (?P<name>.+?) when (?P<trigger>.+)\s+say (?P<msg>.+)$", re.I)
+_RE_WHEN_SAY = re.compile(
+    r"^when (?P<trigger>.+)\s+say (?P<msg>.+)$", re.I)
+_RE_ADD = re.compile(
+    r"^add to (?P<name>.+?),?\s+say (?P<msg>.+)$", re.I)
+_RE_DELETE = re.compile(
+    r"^(?:forget|delete|remove) routine (?P<name>.+)$", re.I)
+_RE_LIST = re.compile(
+    r"^(?:list routines|what routines do you have)\b", re.I)
+
+
+def _norm_trigger(trigger: str) -> str:
+    """
+    Clean a captured trigger phrase: drop a trailing comma and a leading subject
+    pronoun ("when I launch valorant" -> "launch valorant"), so it matches a
+    spoken utterance (which won't include the "I") and is robust to STT having no
+    punctuation.
+    """
+    t = trigger.strip().rstrip(",").strip().lower()
+    for lead in ("i ", "you "):
+        if t.startswith(lead):
+            t = t[len(lead):].strip()
+            break
+    return t
+
+
+def _slug(trigger: str) -> str:
+    """Derive a routine name from a trigger phrase when none is given."""
+    return re.sub(r"\s+", "-", trigger.strip().lower())[:40] or "routine"
+
+
+def _teach(text: str) -> str | None:
+    """Try to interpret `text` as a teaching command. Return a reply or None."""
+    # Don't strip a global trailing period here — it belongs to the spoken message
+    # in the say-based rules. Structural rules (delete) trim it locally.
+    t = text.strip()
+
+    if _RE_LIST.match(t):
+        routines = store.load()
+        if not routines:
+            return "I don't have any routines yet, sir."
+        return "I have these routines, sir: " + ", ".join(sorted(routines)) + "."
+
+    m = _RE_DELETE.match(t)
+    if m:
+        name = m.group("name").strip().rstrip(".").strip()
+        ok = store.remove(name)
+        return (f"Removed the {name} routine, sir." if ok
+                else f"I don't have a routine called {name}, sir.")
+
+    m = _RE_CREATE_NAMED.match(t)
+    if m:
+        name = m.group("name").strip()
+        trigger = _norm_trigger(m.group("trigger"))
+        msg = m.group("msg").strip()
+        store.upsert(name, trigger, [{"tool": "say", "args": {"text": msg}}])
+        return f"Done, sir. The {name} routine will fire when you say {trigger}."
+
+    m = _RE_ADD.match(t)
+    if m:
+        name, msg = m.group("name").strip(), m.group("msg").strip()
+        ok = store.add_action(name, {"tool": "say", "args": {"text": msg}})
+        return (f"Added that to the {name} routine, sir." if ok
+                else f"I don't have a routine called {name}, sir.")
+
+    m = _RE_WHEN_SAY.match(t)
+    if m:
+        trigger = _norm_trigger(m.group("trigger"))
+        msg = m.group("msg").strip()
+        name = _slug(trigger)
+        store.upsert(name, trigger, [{"tool": "say", "args": {"text": msg}}])
+        return f"Done, sir. I'll respond when you say {trigger}."
+
+    return None
+
+
+def _match(text: str) -> tuple[str, dict] | None:
+    """Return (name, routine) for the first routine whose trigger is in `text`."""
+    t = text.lower()
+    for name, routine in store.load().items():
+        trig = (routine.get("trigger") or "").strip()
+        if trig and trig in t:
+            return name, routine
+    return None
+
+
+def _run_actions(routine: dict) -> str:
+    """
+    Execute a routine's actions in order. Returns the combined text to speak.
+
+    "say" actions contribute their text to the spoken reply (which the voice loop
+    speaks via its mic-muting _say — rule #5 — rather than speaking here). Other
+    tools (browser/obs/launch — 3B/3C) run for their side effects only.
+    """
+    spoken: list[str] = []
+    for action in routine.get("actions", []):
+        tool = action.get("tool", "")
+        args = dict(action.get("args", {}))
+        try:
+            if tool == "say":
+                spoken.append(registry.run("say", args.get("text", "")))
+            else:
+                registry.run(tool, **args)
+        except registry.ToolError as e:
+            print(f"[routine] action failed: {e}")
+    return " ".join(s for s in spoken if s).strip()
+
+
+def handle(text: str) -> str | None:
+    """
+    Routine entry point for the voice loop. Called BEFORE the LLM.
+
+    Contract:
+      - returns None        -> not a routine; let the turn fall through to the LLM
+      - returns a string    -> handled (teaching ack, or a fired routine's reply);
+                               the loop speaks it (empty string = handled silently)
+    """
+    taught = _teach(text)
+    if taught is not None:
+        return taught
+
+    matched = _match(text)
+    if matched is not None:
+        _name, routine = matched
+        return _run_actions(routine)        # str (possibly "") = handled
+
+    return None

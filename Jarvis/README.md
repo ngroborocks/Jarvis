@@ -163,14 +163,45 @@ above, and an **optional OS-level ACL lock** you apply by hand:
 
 ```powershell
 # After a dev session — make the project read-only for your user:
-powershell -ExecutionPolicy Bypass -File .\tools\lock_jarvis_folder.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\lock_jarvis_folder.ps1
 # Before you (or a Claude Code job) intentionally edit the project — unlock:
-powershell -ExecutionPolicy Bypass -File .\tools\unlock_jarvis_folder.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\unlock_jarvis_folder.ps1
 ```
 
 The lock denies write/delete for your Windows user, so **you can't edit the
 project while it's locked either** — always unlock before making changes. The
 Supervisor never toggles the ACL automatically.
+
+---
+
+## Phase 3A — Routine engine + tool registry
+
+Deterministic, taught rules of the form `trigger phrase -> actions`, intercepted
+**before** the LLM so they fire exactly (never improvised). Routines persist to
+`routines.json` and **survive FORGET** (only conversation memory is wiped).
+
+**Teach by voice** (structured grammar so a misheard phrase can't create junk):
+
+| Say | Effect |
+|---|---|
+| "when I launch valorant, say Launching, sir." | new routine, auto-named from the trigger |
+| "create routine stream when I start streaming, say Going live, sir." | new named routine |
+| "add to stream, say Chat is open, sir." | append an action to `stream` |
+| "list routines" / "what routines do you have" | read back routine names |
+| "delete routine stream" | remove it |
+
+Then just say the trigger phrase ("…launch valorant…") and the routine fires.
+
+**Tool registry** (`tools/registry.py`) is the single chokepoint for every
+capability. Gated tools (web search — rule #6) can't run without an explicit
+opt-in, enforced by construction. Phase 3A ships a safe `say` built-in; the
+external tools (browser, OBS, app launch, web search) land in 3B/3C.
+
+Run the unit tests (pure-Python, no hardware):
+
+```powershell
+python -m tests.test_phase3a
+```
 
 ---
 

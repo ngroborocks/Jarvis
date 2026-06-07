@@ -26,6 +26,13 @@ def _get(name: str, default: str) -> str:
 # --- Anthropic / Claude Code CLI ---
 ANTHROPIC_API_KEY = _get("ANTHROPIC_API_KEY", "")
 
+# How the dispatched `claude` CLI authenticates:
+#   "subscription" — rely on the CLI's own signed-in session (your Claude plan).
+#                    No ANTHROPIC_API_KEY needed; jobs run on your subscription.
+#   "api_key"      — require ANTHROPIC_API_KEY (separate pay-per-token billing).
+# Default to subscription so we don't demand a second, separately-billed account.
+CLAUDE_AUTH_MODE = _get("CLAUDE_AUTH_MODE", "subscription").strip().lower()
+
 # Path to the Claude Code CLI. [FLAG] `claude` was NOT on PATH during the Phase 2
 # build — set CLAUDE_BIN in .env to the full path (e.g. ...\npm\claude.cmd) if the
 # bare name doesn't resolve on hardware.

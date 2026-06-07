@@ -27,6 +27,7 @@ from brain import llm
 from voice.stt import listen_for_followup
 from agents import dispatch as agent_dispatch
 from agents import notify
+from routines import engine as routines
 
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
 # wake word. Bumped from 5s — gives more time to start a follow-up.
@@ -101,15 +102,23 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             print(f"You: {user_text}")
 
             # --- special commands (no LLM call — rule #1) ---
+            # Order: dispatch + reload (explicit), then routines (deterministic,
+            # taught rules), then the LLM as the fallback. routines.handle returns
+            # None when the utterance isn't a routine, so normal turns fall through.
+            routine_reply = None if _is_dispatch(user_text) or _is_reload(user_text) \
+                else routines.handle(user_text)
             if _is_dispatch(user_text):
                 reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
             elif _is_reload(user_text):
                 reply = llm.reload_journal()
+            elif routine_reply is not None:
+                reply = routine_reply
             else:
                 reply = llm.think(user_text)
 
             print(f"Jarvis: {reply}")
-            _say(speak, recorder, reply)
+            if reply:
+                _say(speak, recorder, reply)
 
             if STOP.is_set():
                 break

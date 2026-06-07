@@ -114,7 +114,9 @@ def dispatch(prompt: str, on_done: Callable[[JobResult], None]) -> str:
     Budget is checked HERE, before any spend. Returns an immediate, speakable
     acknowledgement; the real result is delivered later via on_done.
     """
-    if not config.ANTHROPIC_API_KEY:
+    # Auth gate. In api_key mode we need a key; in subscription mode we rely on
+    # the signed-in `claude` CLI session, so no key is required here.
+    if config.CLAUDE_AUTH_MODE == "api_key" and not config.ANTHROPIC_API_KEY:
         return "I don't have an API key configured, sir. Add it to the env file."
     if not prompt.strip():
         return "What would you like me to dispatch, sir?"
