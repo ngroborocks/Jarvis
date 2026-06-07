@@ -19,12 +19,11 @@ import urllib.parse
 import urllib.request
 
 from tools import config, registry
+from tools import search_router, ai_search
 
 
-def _search(query: str) -> str:
-    """Return a short, speakable answer for `query` (or a 'nothing found' line)."""
-    if not query or not query.strip():
-        raise registry.ToolError("web_search: empty query")
+def _duckduckgo(query: str) -> str:
+    """Return a short answer from DuckDuckGo's instant-answer API ('' if none)."""
     url = "https://api.duckduckgo.com/?" + urllib.parse.urlencode(
         {"q": query, "format": "json", "no_html": "1", "skip_disambig": "1"})
     try:
@@ -41,12 +40,38 @@ def _search(query: str) -> str:
             if isinstance(topic, dict) and topic.get("Text"):
                 answer = topic["Text"].strip()
                 break
-    if not answer:
-        return f"I couldn't find a clear answer for {query!r}, sir."
-    # Keep it speakable.
     return answer[:600]
+
+
+def _search(query: str) -> str:
+    """
+    Smart router: a SIMPLE query goes to DuckDuckGo (fast/free); a COMPLEX one
+    goes to the AI search (Gemini/Grok) when AI_SEARCH_AUTO is on and a key is
+    configured. DuckDuckGo coming up empty also escalates to the AI as a fallback.
+    """
+    if not query or not query.strip():
+        raise registry.ToolError("web_search: empty query")
+
+    want_ai = config.AI_SEARCH_AUTO and ai_search.has_key()
+    if want_ai and search_router.is_complex(query):
+        try:
+            return ai_search._ai_search(query)
+        except ai_search.NoProviderKey:
+            pass                                  # key vanished; fall through to DDG
+
+    answer = _duckduckgo(query)
+    if answer:
+        return answer
+
+    # Nothing from DuckDuckGo — try the AI as a fallback if we can.
+    if want_ai:
+        try:
+            return ai_search._ai_search(query)
+        except registry.ToolError:
+            pass
+    return f"I couldn't find a clear answer for {query!r}, sir."
 
 
 # GATED — rule #6. Only runnable via registry.run(..., allow_gated=True).
 registry.register("web_search", _search, gated=True,
-                  description="GATED web search (explicit trigger only).")
+                  description="GATED web search; routes complex queries to AI (explicit trigger only).")

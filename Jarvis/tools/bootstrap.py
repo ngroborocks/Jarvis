@@ -16,7 +16,7 @@ from tools import registry
 def register_all() -> list[str]:
     """Import + register every external tool. Returns the final tool name list."""
     for mod in ("tools.launch", "tools.obs", "tools.browser",
-                "tools.websearch", "tools.streaming"):
+                "tools.ai_search", "tools.websearch", "tools.streaming"):
         try:
             __import__(mod)
         except Exception as e:                  # never let one bad module block others

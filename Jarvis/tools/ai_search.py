@@ -1,0 +1,103 @@
+"""
+AI web search via Gemini or Grok (Phase 3B+).
+
+For COMPLEX queries (see tools/search_router.py) we want a web-grounded model that
+can compare, reason, and use fresh information — something DuckDuckGo's static
+instant-answers can't do. Two providers, selected by AI_SEARCH_PROVIDER:
+
+  - "gemini" : Google Gemini with the built-in google_search grounding tool.
+  - "grok"   : xAI Grok with live search (OpenAI-compatible chat completions).
+
+Both are called over plain HTTPS with stdlib urllib — NO third-party SDK, so this
+adds no dependency and stays consistent with the rest of the tool layer. Keys come
+from .env. If the selected provider has no key, callers fall back to DuckDuckGo.
+
+GATED (rule #6): registered with gated=True, runnable only via an explicit search
+trigger (the voice loop sets allow_gated=True). [FLAG — verify endpoints/models
+on hardware; model names are configurable in tools/config.py.]
+"""
+
+import json
+import urllib.request
+
+from tools import config, registry
+
+_SYS = ("You are a concise voice-assistant search tool. Answer the user's query "
+        "factually in at most three spoken sentences. No markdown, no lists.")
+
+
+class NoProviderKey(registry.ToolError):
+    """Raised when the selected AI search provider has no API key configured."""
+
+
+def _http_json(url: str, payload: dict, headers: dict) -> dict:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers={
+        "Content-Type": "application/json", **headers}, method="POST")
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="ignore"))
+
+
+def _gemini(query: str) -> str:
+    if not config.GEMINI_API_KEY:
+        raise NoProviderKey("no GEMINI_API_KEY configured")
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{config.GEMINI_MODEL}:generateContent?key={config.GEMINI_API_KEY}")
+    payload = {
+        "system_instruction": {"parts": [{"text": _SYS}]},
+        "contents": [{"parts": [{"text": query}]}],
+        "tools": [{"google_search": {}}],          # web grounding
+    }
+    try:
+        data = _http_json(url, payload, {})
+        parts = data["candidates"][0]["content"]["parts"]
+        return " ".join(p.get("text", "") for p in parts).strip()[:600]
+    except Exception as e:
+        raise registry.ToolError(f"Gemini search failed: {e}") from e
+
+
+def _grok(query: str) -> str:
+    if not config.GROK_API_KEY:
+        raise NoProviderKey("no GROK_API_KEY / XAI_API_KEY configured")
+    url = "https://api.x.ai/v1/chat/completions"
+    payload = {
+        "model": config.GROK_MODEL,
+        "messages": [{"role": "system", "content": _SYS},
+                     {"role": "user", "content": query}],
+        "search_parameters": {"mode": "auto"},      # xAI live search
+        "stream": False,
+    }
+    try:
+        data = _http_json(url, payload,
+                          {"Authorization": f"Bearer {config.GROK_API_KEY}"})
+        return data["choices"][0]["message"]["content"].strip()[:600]
+    except Exception as e:
+        raise registry.ToolError(f"Grok search failed: {e}") from e
+
+
+_PROVIDERS = {"gemini": _gemini, "grok": _grok}
+
+
+def has_key(provider: str | None = None) -> bool:
+    """True if the (selected) provider has an API key available."""
+    p = (provider or config.AI_SEARCH_PROVIDER)
+    if p == "gemini":
+        return bool(config.GEMINI_API_KEY)
+    if p == "grok":
+        return bool(config.GROK_API_KEY)
+    return False
+
+
+def _ai_search(query: str, provider: str | None = None) -> str:
+    if not query or not query.strip():
+        raise registry.ToolError("ai_search: empty query")
+    p = (provider or config.AI_SEARCH_PROVIDER)
+    fn = _PROVIDERS.get(p)
+    if fn is None:
+        raise registry.ToolError(f"unknown AI search provider: {p!r}")
+    return fn(query)
+
+
+# GATED — rule #6.
+registry.register("ai_search", _ai_search, gated=True,
+                  description="GATED AI web search via Gemini/Grok (explicit trigger only).")

@@ -36,6 +36,11 @@ _WEBSEARCH_PREFIXES = (
     "look up", "google", "web search",
 )
 
+# Force a specific AI provider for this query, bypassing the complexity router.
+_AI_PROVIDER_PREFIXES = {
+    "ask gemini": "gemini", "ask grok": "grok", "ask grock": "grok",
+}
+
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
 # wake word. Bumped from 5s — gives more time to start a follow-up.
 FOLLOW_UP_TIMEOUT = 10.0
@@ -74,6 +79,15 @@ def _websearch_query(text: str) -> str | None:
     return None
 
 
+def _ai_provider_request(text: str) -> tuple[str, str] | None:
+    """Return (provider, query) if text is 'ask gemini/grok ...', else None."""
+    t = text.strip().lower()
+    for pre, provider in _AI_PROVIDER_PREFIXES.items():
+        if t.startswith(pre):
+            return provider, text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
 def _do_websearch(query: str) -> str:
     """Run the GATED web-search tool (rule #6 — explicit opt-in only here)."""
     if not query:
@@ -82,6 +96,16 @@ def _do_websearch(query: str) -> str:
         return registry.run("web_search", query, allow_gated=True)
     except registry.ToolError as e:
         return f"I couldn't search just now, sir. ({e})"
+
+
+def _do_ai_search(provider: str, query: str) -> str:
+    """Run the GATED ai_search tool against a specific provider (explicit opt-in)."""
+    if not query:
+        return f"What would you like me to ask {provider}, sir?"
+    try:
+        return registry.run("ai_search", query, provider=provider, allow_gated=True)
+    except registry.ToolError as e:
+        return f"I couldn't reach {provider} just now, sir. ({e})"
 
 
 def _dispatch_prompt(text: str) -> str:
@@ -131,14 +155,17 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # Order: dispatch + reload (explicit), then routines (deterministic,
             # taught rules), then the LLM as the fallback. routines.handle returns
             # None when the utterance isn't a routine, so normal turns fall through.
+            ai_req = _ai_provider_request(user_text)
             search_query = _websearch_query(user_text)
             is_special = _is_dispatch(user_text) or _is_reload(user_text) \
-                or search_query is not None
+                or ai_req is not None or search_query is not None
             routine_reply = None if is_special else routines.handle(user_text)
             if _is_dispatch(user_text):
                 reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
             elif _is_reload(user_text):
                 reply = llm.reload_journal()
+            elif ai_req is not None:
+                reply = _do_ai_search(*ai_req)
             elif search_query is not None:
                 reply = _do_websearch(search_query)
             elif routine_reply is not None:

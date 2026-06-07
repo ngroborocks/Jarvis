@@ -118,6 +118,37 @@ def test_seed_defaults():
     print("ok  seed defaults (idempotent)")
 
 
+def test_search_complexity_classifier():
+    from tools import search_router as sr
+    simple = ["what is the capital of peru", "who is ada lovelace",
+              "define entropy", "how tall is everest"]
+    complex_ = ["compare the rtx 4070 ti vs 4080 for 1440p",
+                "why is the sky blue and how does rayleigh scattering work",
+                "what's the best mechanical keyboard for programming in 2026",
+                "explain how transformers work in machine learning models today"]
+    for q in simple:
+        assert not sr.is_complex(q), f"should be simple: {q}"
+    for q in complex_:
+        assert sr.is_complex(q), f"should be complex: {q}"
+    print("ok  search complexity classifier")
+
+
+def test_ai_search_gated_and_no_key():
+    from tools import bootstrap, ai_search
+    bootstrap.register_all()
+    # Gated like web_search.
+    try:
+        registry.run("ai_search", "anything")
+        assert False, "ai_search ran without opt-in"
+    except registry.ToolError:
+        pass
+    # No key configured in the test env -> has_key() is False (so web_search would
+    # fall back to DuckDuckGo rather than erroring).
+    assert ai_search.has_key("gemini") is False
+    assert ai_search.has_key("grok") is False
+    print("ok  ai_search gated + no-key detection")
+
+
 if __name__ == "__main__":
     test_registry_gating()
     test_teach_when_say()
@@ -126,6 +157,8 @@ if __name__ == "__main__":
     test_bootstrap_registers_external_tools()
     test_web_search_is_gated()
     test_seed_defaults()
+    test_search_complexity_classifier()
+    test_ai_search_gated_and_no_key()
     try:
         test_survives_forget_independence()
     except Exception as e:

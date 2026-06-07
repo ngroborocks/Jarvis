@@ -45,3 +45,19 @@ VALORANT_LAUNCH = _get(
 
 # --- Web search (GATED — rule #6) ---
 WEBSEARCH_MAX_RESULTS = int(_get("WEBSEARCH_MAX_RESULTS", "5"))
+
+# When true, a *complex* query (see tools/search_router.py) is routed to the AI
+# search provider below instead of DuckDuckGo's instant-answer API. Simple,
+# single-fact queries still use DuckDuckGo (fast + free).
+AI_SEARCH_AUTO = _get("AI_SEARCH_AUTO", "true").strip().lower() == "true"
+
+# Which web-grounded AI answers complex searches: "gemini" | "grok".
+AI_SEARCH_PROVIDER = _get("AI_SEARCH_PROVIDER", "gemini").strip().lower()
+
+# Gemini (Google AI Studio) — REST, no SDK needed. Key: https://aistudio.google.com
+GEMINI_API_KEY = _get("GEMINI_API_KEY", "")
+GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.0-flash")
+
+# Grok (xAI) — OpenAI-compatible REST. Key: https://console.x.ai
+GROK_API_KEY = _get("GROK_API_KEY", _get("XAI_API_KEY", ""))
+GROK_MODEL = _get("GROK_MODEL", "grok-3")

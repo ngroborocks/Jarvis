@@ -225,6 +225,14 @@ it. Registered at startup by `tools/bootstrap.py`.
 **Web search is gated:** it only fires on phrases like *"search the web for …"*,
 *"look up …"*, *"google …"* — never in normal conversation.
 
+**Smart search routing:** a *simple* question (*"what's the capital of Peru"*)
+goes to DuckDuckGo (free, no key). A *complex* one (comparisons, *"why/how"*,
+recency) is routed to a web-grounded AI — **Gemini or Grok** (`AI_SEARCH_PROVIDER`
+in `.env`, with `GEMINI_API_KEY` / `GROK_API_KEY`). No key → it stays on
+DuckDuckGo. You can force a provider by saying *"ask gemini …"* or *"ask grok …"*.
+The classifier (`tools/search_router.py`) is a cheap heuristic — no model call
+just to decide whether to call a model.
+
 Install the optional tool deps:
 ```powershell
 pip install playwright obsws-python
