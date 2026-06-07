@@ -133,6 +133,23 @@ called by BOTH `hotkeys.py` and the file watcher. None call `llm.think()` (rule 
 
 ---
 
+## OUTSTANDING: push to GitHub (not done — no remote yet)
+
+All work is committed **locally only** (latest `3111d66`). There is **no git remote** and
+**no `gh` CLI** on this machine, so nothing has been pushed. To get it on GitHub:
+
+1. Install GitHub CLI: `winget install --id GitHub.cli`
+2. Close + reopen the terminal, then `gh auth login` (GitHub.com → HTTPS → browser login).
+3. From `C:\Users\NEILG\Desktop\Jarvis`:
+   ```powershell
+   gh repo create jarvis --private --source . --remote origin --push
+   ```
+   (or make an empty repo on github.com, then `git remote add origin <url>` + `git push -u origin main`)
+
+Until then commits live only on this disk — back up before any risky changes.
+
+---
+
 ## NEXT STEP (start here next session)
 
 1. **Re-test kill switches with the new in-process hotkeys** (no AHK):
