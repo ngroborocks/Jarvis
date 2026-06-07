@@ -1,6 +1,27 @@
 # Jarvis — Session Handoff
 
-_Last updated: 2026-06-07. Read this at the start of any new session before touching code._
+_Last updated: 2026-06-07 (session 2). Read this at the start of any new session before touching code._
+
+## SESSION 2 SUMMARY (read this first)
+Reviewed Phase 1/2 + built Phase 3 (all unit-tested, NONE voice-tested on hardware).
+Commits (LOCAL ONLY, no remote): `4df3675` P1/2 review + Rule #8 enforcement ·
+`2d159ed` Phase 3A + dispatch auth · `fd45202` Phase 3B/3C · `8c88e9f` smart search routing.
+- **Code-review fixes:** dispatch trigger now address-form only; follow-up listener aborts its
+  orphan recorder thread + STOP breaks the wait; journal/ledger anchored to code dir; forget/think lock.
+- **Rule #8 enforcement (3 layers):** `security/paths.py` (is_protected_path / check_command_safety /
+  assert_safe_workdir, re-exported from supervisor); dispatch refuses workdir inside project (default
+  `~/jarvis_jobs`); `scripts/lock_jarvis_folder.ps1` + unlock (manual icacls — supervisor never auto-toggles).
+- **Dispatch auth:** `CLAUDE_AUTH_MODE` = subscription | api_key (default subscription = signed-in
+  claude CLI, no separate bill). Set `CLAUDE_BIN` in .env (claude NOT on PATH).
+- **Phase 3A:** `tools/registry.py` (SAFE/GATED chokepoint) + `routines/` engine+store (taught rules,
+  survive FORGET, seeded "start my stream" / "launch valorant"). Teaching grammar: "when I X, say Y".
+- **Phase 3B/3C:** `tools/launch|obs|browser|streaming|websearch` — lazy imports, graceful if dep missing.
+  Web search GATED (rule #6), only via "search the web for…". Valorant chain = launch only (rule #2).
+- **Smart search routing:** simple→DuckDuckGo, complex→Gemini/Grok (`tools/search_router.py` +
+  `ai_search.py`, REST/no SDK, falls back to DDG w/o key). "ask gemini/grok …" forces a provider.
+- **Tests:** `python -m tests.test_phase3a` → 9 pass (one skip needs ollama). Nothing voice-tested yet.
+
+---
 
 ---
 
@@ -150,7 +171,21 @@ Until then commits live only on this disk — back up before any risky changes.
 
 ---
 
-## NEXT STEP (start here next session)
+## NEXT STEP (UPDATED session 2 — start here)
+
+**Nothing from session 2 is voice-tested on hardware.** Priorities:
+1. **Voice-test the rewritten follow-up window** (loop.py/stt.py): reply within 10s w/o wake word;
+   F9 during the follow-up wait → drops out immediately; 10s silence → back to wake. **Watch console
+   for `[stt] follow-up abort failed`** — if seen, `recorder.abort()` isn't in your RealtimeSTT; tell me.
+2. **Routines:** say `"when I launch valorant, say Launching, sir."`, then `"launch valorant"` → should
+   speak it; `"list routines"` reads them back; check seeded routines exist (startup prints count).
+3. **Dispatch:** `.env` set `CLAUDE_BIN` (full path; claude NOT on PATH) + `CLAUDE_AUTH_MODE=subscription`;
+   `"Claude, create hello.txt that says hi"`. Startup should print `auth=subscription`.
+4. **Search:** `"search the web for X"` (DuckDuckGo); for AI routing add `GEMINI_API_KEY` or `GROK_API_KEY`
+   to .env, then a complex query or `"ask gemini X"`.
+5. If green → **Phase 4** (file access + screen) is the next build.
+
+### Old next-steps (still valid for the basics)
 
 1. **Re-test kill switches with the new in-process hotkeys** (no AHK):
    - Close any AHK tray icon. `python jarvis_phase0.py`.
