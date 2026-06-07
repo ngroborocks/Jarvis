@@ -22,6 +22,9 @@ models/
 # --- Working memory (wiped/rebuilt at runtime; see CLAUDE.md memory tiers) ---
 journal.md
 
+# --- Runtime ledgers ---
+agents_budget.json
+
 # --- Audio output & logs ---
 *.wav
 *.mp3

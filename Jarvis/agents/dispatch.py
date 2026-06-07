@@ -1,0 +1,120 @@
+"""
+Claude Code headless dispatch (Phase 2).
+
+CLAUDE.md HYBRID decision: the local model is the always-on brain; heavy coding
+jobs are handed to Claude Code running headless. We shell out to the Claude Code
+CLI in print mode (`claude -p ... --output-format json`) as a subprocess on a
+BACKGROUND THREAD, so a long job never blocks the always-on voice loop. When the
+job finishes we record its cost against the budget and fire the on_done callback
+(speak + desktop/phone notify).
+
+[FLAG — verify on hardware]
+  - CLAUDE_BIN must point at the Claude Code CLI. It was NOT on PATH in the build
+    shell; set CLAUDE_BIN in .env (full path to claude.cmd / claude.exe) if the
+    bare `claude` doesn't resolve.
+  - The `--output-format json` schema (fields: result, total_cost_usd, num_turns,
+    is_error) is stable but confirm against your installed version.
+  - Headless runs have no human approver; CLAUDE_PERMISSION_MODE controls what a
+    job may do without prompting. Default acceptEdits; bypassPermissions only for
+    jobs you fully trust (CLAUDE.md rule: confirm before money/destructive acts).
+"""
+
+import json
+import os
+import subprocess
+import threading
+from dataclasses import dataclass
+from typing import Callable
+
+from agents import budget, config
+
+
+@dataclass
+class JobResult:
+    ok: bool
+    summary: str          # short, speakable status
+    detail: str           # full result text or error message
+    cost_usd: float
+    num_turns: int
+
+
+def _build_cmd(prompt: str) -> list[str]:
+    return [
+        config.CLAUDE_BIN,
+        "-p", prompt,
+        "--output-format", "json",
+        "--model", config.CLAUDE_MODEL,
+        "--max-turns", str(config.CLAUDE_MAX_TURNS),
+        "--permission-mode", config.CLAUDE_PERMISSION_MODE,
+    ]
+
+
+def _parse(proc: subprocess.CompletedProcess) -> JobResult:
+    """Turn the CLI's JSON (or raw) output into a JobResult."""
+    if proc.returncode != 0 and not proc.stdout.strip():
+        return JobResult(False, "The job failed, sir.",
+                         proc.stderr.strip() or "non-zero exit", 0.0, 0)
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        # Output wasn't JSON — treat stdout as the raw result text.
+        return JobResult(True, "Done, sir.", proc.stdout.strip(), 0.0, 0)
+
+    is_error = bool(data.get("is_error"))
+    detail = (data.get("result") or "").strip()
+    cost = float(data.get("total_cost_usd") or 0.0)
+    turns = int(data.get("num_turns") or 0)
+    summary = "Done, sir." if not is_error else "The job hit an error, sir."
+    return JobResult(not is_error, summary, detail, cost, turns)
+
+
+def _run(prompt: str, on_done: Callable[[JobResult], None]) -> None:
+    try:
+        env = os.environ.copy()
+        if config.ANTHROPIC_API_KEY:
+            env["ANTHROPIC_API_KEY"] = config.ANTHROPIC_API_KEY
+        proc = subprocess.run(
+            _build_cmd(prompt),
+            cwd=config.CLAUDE_WORKDIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=config.CLAUDE_TIMEOUT_S,
+        )
+        result = _parse(proc)
+    except FileNotFoundError:
+        result = JobResult(False, "I couldn't find the Claude command, sir.",
+                           f"CLAUDE_BIN not found: {config.CLAUDE_BIN}", 0.0, 0)
+    except subprocess.TimeoutExpired:
+        result = JobResult(False, "The job timed out, sir.",
+                           f"exceeded {config.CLAUDE_TIMEOUT_S}s", 0.0, 0)
+    except Exception as e:
+        result = JobResult(False, "The job failed, sir.", str(e), 0.0, 0)
+
+    if result.cost_usd:
+        budget.record(result.cost_usd)
+    on_done(result)
+
+
+def dispatch(prompt: str, on_done: Callable[[JobResult], None]) -> str:
+    """
+    Fire a headless Claude job on a background thread (non-blocking).
+
+    Budget is checked HERE, before any spend. Returns an immediate, speakable
+    acknowledgement; the real result is delivered later via on_done.
+    """
+    if not config.ANTHROPIC_API_KEY:
+        return "I don't have an API key configured, sir. Add it to the env file."
+    if not prompt.strip():
+        return "What would you like me to dispatch, sir?"
+    if not budget.can_dispatch():
+        return (f"That would exceed today's budget, sir. I've spent "
+                f"{budget.spent_today():.2f} of {config.BUDGET_USD:.2f} dollars.")
+
+    threading.Thread(
+        target=_run,
+        args=(prompt, on_done),
+        daemon=True,
+        name="claude-dispatch",
+    ).start()
+    return "On it, sir. I'll let you know when it's done."

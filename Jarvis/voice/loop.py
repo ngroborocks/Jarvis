@@ -7,14 +7,41 @@ Barge-in / streaming is a later phase.
 
 Special commands are intercepted BEFORE reaching llm.think() so they never
 route through the LLM (CLAUDE.md rule #1):
-  "reload from journal" / "reload journal" → llm.reload_journal()
+  "reload from journal" / "reload journal"  → llm.reload_journal()
+  "Claude, <task>" / "dispatch ..."         → agents.dispatch (Phase 2)
+
+Phase 1 Part B: after Jarvis speaks, the mic stays hot for FOLLOW_UP_TIMEOUT
+seconds so Neil can reply without saying the wake word again. The inner loop
+handles the conversational chain; the outer loop resumes wake detection once the
+follow-up window times out or STOP fires.
+
+Phase 2: a "Claude, ..." turn dispatches a headless Claude Code job (non-blocking
+— it runs on a background thread). Jarvis speaks an immediate acknowledgement and
+announces the result later via the on_done callback (speak + desktop/phone notify).
 """
+
+import threading
 
 from state import STOP
 from brain import llm
+from voice.stt import listen_for_followup
+from agents import dispatch as agent_dispatch
+from agents import notify
+
+# How long the mic stays hot after Jarvis speaks, so Neil can reply without the
+# wake word. Bumped from 5s — gives more time to start a follow-up.
+FOLLOW_UP_TIMEOUT = 10.0
 
 # Phrases that trigger a journal reload (case-insensitive substring match).
 _RELOAD_TRIGGERS = ("reload from journal", "reload journal", "reload the journal")
+
+# Phrases that route a turn to Claude Code headless dispatch (Phase 2).
+_DISPATCH_PREFIXES = ("hey claude,", "hey claude", "claude,", "claude")
+_DISPATCH_TRIGGERS = ("dispatch", "claude")
+
+# Serializes TTS so a background job's done-announcement can't overlap a live
+# turn's reply (both go through _say).
+_speak_lock = threading.Lock()
 
 
 def _is_reload(text: str) -> bool:
@@ -22,34 +49,67 @@ def _is_reload(text: str) -> bool:
     return any(trigger in t for trigger in _RELOAD_TRIGGERS)
 
 
-def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
-    print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
-    while True:
-        STOP.clear()
-        user_text = recorder.text()                # blocks until speech after wake word
-        if not user_text:
-            continue
-        print(f"You: {user_text}")
-        if STOP.is_set():                          # STOP fired during capture
-            continue
+def _is_dispatch(text: str) -> bool:
+    t = text.lower()
+    return any(trigger in t for trigger in _DISPATCH_TRIGGERS)
 
-        # --- special commands (no LLM call — rule #1) ---
-        if _is_reload(user_text):
-            reply = llm.reload_journal()
-            print(f"Jarvis: {reply}")
-            recorder.set_microphone(False)
-            try:
-                speak(reply)
-            finally:
-                recorder.set_microphone(True)
-            continue
 
-        # --- normal turn ---
-        reply = llm.think(user_text)
-        print(f"Jarvis: {reply}")
+def _dispatch_prompt(text: str) -> str:
+    """Strip a leading 'Claude,' address so what's left is the actual task."""
+    t = text.strip()
+    low = t.lower()
+    for pre in _DISPATCH_PREFIXES:
+        if low.startswith(pre):
+            return t[len(pre):].strip(" ,")
+    return t
 
-        recorder.set_microphone(False)             # rule #5: deaf while talking
+
+def _say(speak, recorder, text: str) -> None:
+    """Speak with the mic muted (rule #5), serialized against other speech."""
+    with _speak_lock:
+        recorder.set_microphone(False)
         try:
-            speak(reply)
+            speak(text)
         finally:
             recorder.set_microphone(True)
+
+
+def _make_on_done(speak, recorder):
+    """Build the job-completion callback: desktop/phone notify + spoken status."""
+    def on_done(result: agent_dispatch.JobResult) -> None:
+        title = "Jarvis — job done" if result.ok else "Jarvis — job failed"
+        notify.send(title, (result.detail or result.summary)[:400])
+        _say(speak, recorder, result.summary)
+    return on_done
+
+
+def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
+    print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
+    on_done = _make_on_done(speak, recorder)
+    while True:
+        STOP.clear()
+        user_text = recorder.text()          # blocks until wake word + speech
+        if not user_text:
+            continue
+
+        # Inner loop: one turn + follow-up chain (no wake word needed). Exits when
+        # the follow-up window times out (user_text = None) or STOP fires.
+        while user_text and not STOP.is_set():
+            print(f"You: {user_text}")
+
+            # --- special commands (no LLM call — rule #1) ---
+            if _is_dispatch(user_text):
+                reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
+            elif _is_reload(user_text):
+                reply = llm.reload_journal()
+            else:
+                reply = llm.think(user_text)
+
+            print(f"Jarvis: {reply}")
+            _say(speak, recorder, reply)
+
+            if STOP.is_set():
+                break
+
+            # Follow-up window: stay hot for FOLLOW_UP_TIMEOUT seconds.
+            user_text = listen_for_followup(recorder, FOLLOW_UP_TIMEOUT)

@@ -9,6 +9,8 @@ yielding (graphemes, phonemes, audio) at 24 kHz), but VERIFY ON HARDWARE.
 Needs the espeak-ng system binary installed (Kokoro's phonemizer backend).
 """
 
+import time
+
 from state import STOP
 
 
@@ -38,11 +40,19 @@ def make_speaker(device):
 
     def speak(text: str) -> None:
         for _, _, audio in pipe(text, voice=voice):
-            if STOP.is_set():                 # STOP cuts speech mid-sentence
+            if STOP.is_set():
                 sd.stop()
-                break
-            sd.play(np.asarray(audio), 24000)
-            sd.wait()
+                return
+            arr = np.asarray(audio)
+            sd.play(arr, 24000)
+            # sd.get_stream() is only valid inside a callback — not usable here.
+            # Poll STOP every 50 ms using the known segment duration instead.
+            deadline = time.monotonic() + len(arr) / 24000 + 0.1
+            while time.monotonic() < deadline:
+                if STOP.is_set():
+                    sd.stop()
+                    return
+                time.sleep(0.05)
 
     return speak
 

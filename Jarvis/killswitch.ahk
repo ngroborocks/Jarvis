@@ -3,17 +3,20 @@
 ; Run this alongside supervisor.py (double-click or AutoHotkey.exe killswitch.ahk).
 ; Signals are written to the same temp file the Python watcher polls.
 
-; ── STOP (Ctrl+Alt+Space) ───────────────────────────────────────────────────
+; ── STOP (F9) ───────────────────────────────────────────────────────────────
 ; Cuts speech and current task instantly. Keeps all memory.
-^!Space:: {
+F9:: {
     FileAppend "stop`n", A_Temp "\jarvis_signal.txt"
 }
 
-; ── FORGET-ALL (hold Ctrl+Alt+Shift+K for 2 full seconds) ───────────────────
+; ── FORGET-ALL (F10) ────────────────────────────────────────────────────────
 ; Wipes working memory only. Journal file and routines are NEVER deleted.
-; Deliberate hold prevents accidental triggers.
-^!+k:: {
-    if KeyWait("k", "T2")   ; true = released before 2 s → was a tap, ignore
-        return
+F10:: {
     FileAppend "forget`n", A_Temp "\jarvis_signal.txt"
+}
+
+; ── EXIT (F11) — hard kill ──────────────────────────────────────────────────
+; Terminates the entire Jarvis process. Use when STOP isn't enough.
+F11:: {
+    FileAppend "exit`n", A_Temp "\jarvis_signal.txt"
 }

@@ -21,3 +21,15 @@ sounddevice
 numpy
 kokoro>=0.9.4
 soundfile
+
+# In-process global hotkeys for the kill switches (F9/F10/F11) — replaces the
+# AHK->tempfile chain so a keypress fires the kill action directly.
+keyboard
+
+# --- Phase 2: Claude dispatch ---
+# python-dotenv : load .env secrets at runtime (config.py degrades gracefully
+#                 without it, but dispatch needs the API key from .env).
+# winotify      : Windows toast for desktop notify-on-done (optional; notify.py
+#                 falls back to a console line if it's missing).
+python-dotenv
+winotify

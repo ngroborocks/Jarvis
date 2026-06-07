@@ -1,6 +1,6 @@
 # Jarvis — Session Handoff
 
-_Last updated: 2026-06-06. Read this at the start of any new session before touching code._
+_Last updated: 2026-06-07. Read this at the start of any new session before touching code._
 
 ---
 
@@ -12,79 +12,100 @@ Build a local-first, always-on voice assistant for Neil (neilgupta999@gmail.com)
 - Addresses Neil as "sir" (occasionally "Neil" for emphasis)
 - Can be killed instantly via hotkey — kill paths NEVER route through the LLM
 - Dispatches heavy coding jobs to Claude Code headless (Phase 2+)
-- Eventually has a full-screen cyan-on-black UI overlay (Phase 5)
+- Eventually: file access (Phase 4), UI overlay (Phase 5), deep-learning RAG mode (Phase 6)
 
 ---
 
-## Environment
+## Environment / important context
 
 | Thing | Value |
 |---|---|
 | Project root (git) | `C:\Users\NEILG\Desktop\Jarvis\` |
 | Code lives in | `C:\Users\NEILG\Desktop\Jarvis\Jarvis\` |
-| Python venv | `Jarvis\.venv\` — Python **3.11** (must be 3.11; openWakeWord breaks on 3.13+) |
-| Activate venv | `.venv\Scripts\activate` (run from inside `Jarvis\Jarvis\`) |
-| Run Jarvis | `python jarvis_phase0.py` or `python supervisor.py` |
-| Run AHK | Double-click `killswitch.ahk` (needs AutoHotkey v2 installed) |
+| Python venv | `Jarvis\Jarvis\.venv\` — Python **3.11.9** (must be 3.11; openWakeWord breaks on 3.13+) |
+| venv python (absolute) | `C:\Users\NEILG\Desktop\Jarvis\Jarvis\.venv\Scripts\python.exe` |
+| Activate venv | `cd C:\Users\NEILG\Desktop\Jarvis\Jarvis` then `.venv\Scripts\activate` |
+| Run Jarvis | `python jarvis_phase0.py` (or `python supervisor.py`) |
 | Ollama | Running at `localhost:11434`; `llama3.1:8b` is pulled |
 | GPU | RTX 4070 Ti — **torch is CPU-only right now** (CUDA torch not yet installed) |
+| AutoHotkey | v2.0.26 installed — **but no longer needed** (hotkeys now in-process) |
+| `claude` CLI | **NOT on PATH** in any shell. Must set `CLAUDE_BIN` in `.env` for Phase 2. |
 | Git identity | name: Neil Gupta, email: neilgupta999@gmail.com |
+| TEMP dir (PS + Python agree) | `C:\Users\NEILG\AppData\Local\Temp` |
+
+**Note:** PowerShell working dir defaults to the git root `...\Jarvis\`, NOT the code dir
+`...\Jarvis\Jarvis\`. The venv is one level deeper than you'd expect.
 
 ---
 
-## Current code state
+## Current code state (all phases CODED; Phase 1 mostly hardware-confirmed this session)
 
 ### Phase 0 — COMPLETE + committed (`94621e5`)
 Wake → STT → LLM → TTS loop. GPU auto-detect launcher. Modular layout.
 
-### Phase 1 Part A — CODED, awaiting hardware test
-All files compile clean. Not yet committed. Test checklist in README.md Phase 1 section.
+### Phase 1 Part A — kill switches: CONFIRMED WORKING via signal file this session
+STOP / FORGET / RELOAD / EXIT all fire correctly (saw `[kill]` prints + heard voice
+confirmations). Committed earlier as `0bf6ed6` (AHK version); rewired this session.
 
-Key files changed/added in Phase 1:
+### Phase 1 Part B — follow-up window: CODED, follow-up timeout bumped to 10s
+After Jarvis speaks, mic stays hot `FOLLOW_UP_TIMEOUT = 10.0` s so Neil can reply without
+the wake word (`voice/loop.py`). Wake-word bypass via `listen_for_followup` in `voice/stt.py`
+is still **[FLAG]** — verify on hardware; fallbacks documented in the FLAG comment there.
+(Was not explicitly re-tested this session — STOP/FORGET debugging took priority.)
 
-| File | What changed |
-|---|---|
-| `supervisor.py` | **New.** True entrypoint. Owns killswitch thread + voice loop. |
-| `killswitch.ahk` | **New.** AHK v2. Ctrl+Alt+Space = STOP. Hold Ctrl+Alt+Shift+K 2s = FORGET. |
-| `killswitch.py` | Upgraded. Added `reload` signal. Accepts `speak` ref for audio confirmation. |
-| `brain/llm.py` | Added `reload_journal()` — reads journal.md back into messages, no LLM call. |
-| `voice/loop.py` | Added reload phrase detection before `llm.think()` (rule #1 safe). |
-| `launcher.py` | Stripped to pure GPU utility module (no main, no voice imports). |
-| `jarvis_phase0.py` | Shim now imports from `supervisor` instead of `launcher`. |
-| `CLAUDE.md` | Updated Phase 5 with full UI overlay spec. |
-| `README.md` | Added Phase 1 run/test section. |
+### Phase 2 — Claude dispatch: CODED, awaiting hardware test
+New `agents/` package. Say **"Claude, <task>"** → headless `claude -p … --output-format json`
+runs on a background thread (non-blocking), records cost, then announces via speak + desktop
+toast + optional ntfy phone push. Daily USD budget cap. NOT yet run end-to-end (needs `.env`
+with API key + `CLAUDE_BIN`).
 
-### Phase 1 Part B — NOT STARTED
-Follow-up window: after Jarvis speaks, hot-mic for 5 seconds so Neil can reply without
-saying the wake word again. Configurable `FOLLOW_UP_TIMEOUT = 5.0` in `voice/loop.py`.
-**Flagged**: exact RealtimeSTT API for bypassing wake word temporarily needs verification
-on hardware — isolate in a single `listen_for_followup()` helper.
-
-### Phase 2–5 — not started
+### Phase 3–6 — not started (specs in CLAUDE.md)
+- Phase 3: Tools & routines (Playwright, OBS, gated web search, routine engine, Valorant chain)
+- Phase 4: Screen + **file system access** (expanded this session) — search/read/open files,
+  Claude hand-off, watched `inbox\` folder, confirm-before-write, local file index
+- Phase 5: cyan-on-black UI overlay
+- Phase 6: **Deep Learning Mode** (added this session) — "Jarvis, learn X" → background research
+  agent → local vector store (`memory/topics/<topic>/`) → RAG Q&A, progress bar to HUD
 
 ---
 
-## What failed / hard-won fixes
+## Files actively edited THIS session
 
-### Phase 0 bugs fixed during testing
-1. **Wake word backend** — bare `wake_words="jarvis"` implies Porcupine (now needs a
-   paid API key). Fixed: `wakeword_backend="openwakeword"` with bundled `hey_jarvis` model.
-2. **CUDA crash** — nvidia-smi sees the 4070 Ti but torch was CPU-only. Fixed: `voice/gpu.py`
-   `resolve_device()` checks `torch.cuda.is_available()` and falls back to CPU with a hint.
-3. **DNS failure for huggingface.co** — router DNS returned SERVFAIL. Fixed: switched
-   Ethernet adapter (InterfaceIndex 9) to Cloudflare `1.1.1.1` / Google `8.8.8.8`.
-4. **Missing packages** — newer RealtimeSTT doesn't bundle faster-whisper or silero-vad.
-   Fixed: `pip install faster-whisper silero-vad` (added to `requirements.txt`).
-5. **Silero VAD interactive prompt** — torch.hub asked "trust this repo?" and got garbage
-   input. Fixed: `pip install silero-vad` provides the model as a package, bypassing the prompt.
+| File | What changed this session |
+|---|---|
+| `voice/loop.py` | `FOLLOW_UP_TIMEOUT` 5→10s. (Dispatch trigger + `_say` lock + `on_done` from Phase 2.) |
+| `voice/stt.py` | Added `post_speech_silence=1.3` param (more time to finish talking). `listen_for_followup`. |
+| `voice/tts.py` | **Bug fixed:** STOP barge-in now uses duration-based poll (`time.monotonic`), not the bogus `sd.get_stream()`. |
+| `killswitch.py` | **Encoding fix** (`_read_signal` handles UTF-16/BOM). Added `exit`. Refactored kill logic into shared `do_stop/do_forget/do_reload/do_exit`. Added startup + per-signal debug prints. |
+| `killswitch.ahk` | Hotkeys → F9/F10/F11 (removed Ctrl+Alt combos + the 2s hold). **Now optional.** |
+| `hotkeys.py` | **NEW.** In-process global hotkeys via `keyboard` lib — F9=STOP F10=FORGET F11=EXIT. Primary kill path now. |
+| `supervisor.py` | Starts `start_hotkeys(speak)`. Prints dispatch status + new hotkey hint. |
+| `agents/*` | NEW package (config/budget/notify/dispatch) — Phase 2. |
+| `CLAUDE.md` | Expanded Phase 4 (file access), added Phase 6 (deep learning), added HARD RULE #8 (never touch own project files). |
+| `requirements.txt` | Added `python-dotenv`, `winotify`, `keyboard`. |
+| `README.md`, `.env.example`, `.gitignore` | Phase 2 docs / template / ledger ignore. |
 
-### Phase 0 — still pending
-- **CUDA torch not installed** — voice stack runs on CPU (slow but functional). To get
-  GPU speed: `pip install torch --index-url https://download.pytorch.org/whl/cu124`
-  (or current CUDA version from pytorch.org). After install, `resolve_device()` will
-  automatically use the 4070 Ti.
-- **cpython-314 pyc files** — someone ran code under Python 3.14 at some point. The venv
-  is 3.11; make sure you activate it before running.
+---
+
+## What we TRIED that FAILED (this session)
+
+1. **Kill switch "not working" — root cause #1: encoding.** PowerShell `Out-File` writes
+   **UTF-16LE + BOM** by default; the reader expected UTF-8, so `"forget"` never matched.
+   Fixed with `_read_signal()` (binary read + tolerant decode). Always use
+   `Out-File -Encoding utf8` when testing manually.
+2. **STOP didn't cut speech — root cause #2: bad API.** `sd.get_stream()` is only valid inside
+   a sounddevice stream callback; called after `sd.play()` it returned `None`, so the polling
+   loop never ran and speech played to completion. Fixed with a duration-based poll loop.
+3. **No way to exit the program.** STOP only set an event; nothing terminated the process.
+   Added `exit` signal → `os._exit(0)` and an EXIT hotkey.
+4. **AHK hotkeys unreliable.** AHK debug log proved the hotkeys fired and wrote the file
+   (F9 worked), but the AHK→tempfile→Python chain was never confirmed end-to-end and had too
+   many failure points. Ctrl+Alt+Space / Ctrl+Alt+Shift+K combos seemed blocked. The 2s hold
+   on FORGET kept returning early (released too soon). **Decision: abandon AHK** for the
+   primary path — moved hotkeys in-process via the `keyboard` library (`hotkeys.py`).
+5. **`claude` CLI not found** anywhere on PATH (checked npm global, LOCALAPPDATA, .local,
+   .claude). It's bundled in the VS Code extension. Phase 2 requires setting `CLAUDE_BIN` in
+   `.env` to the full path before dispatch will work.
 
 ---
 
@@ -92,41 +113,43 @@ on hardware — isolate in a single `listen_for_followup()` helper.
 
 ```
 jarvis_phase0.py        thin shim
-    └── supervisor.py   owns all children + kill paths (Phase 1+)
-            ├── [thread] killswitch.py    polls signal file; STOP/FORGET/RELOAD
-            └── [main]   voice/loop.py   wake → STT → LLM → TTS
+    └── supervisor.py   owns all children + kill paths
+            ├── hotkeys.py        [keyboard lib] F9/F10/F11 → kill actions (PRIMARY)
+            ├── [thread] killswitch.py  polls temp signal file → same kill actions (FALLBACK)
+            └── [main]   voice/loop.py  wake → STT → LLM → TTS, + follow-up window + dispatch
                     ├── voice/stt.py     RealtimeSTT + openWakeWord
-                    ├── brain/llm.py     Ollama client + journal
-                    └── voice/tts.py     Kokoro British TTS
+                    ├── brain/llm.py     Ollama client + journal (auto-journals every think())
+                    └── voice/tts.py     Kokoro British TTS (STOP barge-in via poll)
+            └── agents/          Claude headless dispatch + budget + notify (Phase 2)
 
-state.py                shared STOP event + SIGNAL/JOURNAL paths
-launcher.py             GPU detect + role assign (pure utilities, no side-effects)
-voice/gpu.py            torch.cuda.is_available() gate for device selection
-killswitch.ahk          OS-level hotkeys → writes signal file
+state.py        shared STOP event + SIGNAL/JOURNAL paths
+launcher.py     GPU detect + role assign
+voice/gpu.py    torch.cuda.is_available() gate
+killswitch.ahk  OPTIONAL legacy hotkeys (F9/F10/F11) — not needed anymore
 ```
+
+Kill actions live once in `killswitch.py` (`do_stop/do_forget/do_reload/do_exit`) and are
+called by BOTH `hotkeys.py` and the file watcher. None call `llm.think()` (rule #1).
 
 ---
 
-## Next steps (in order)
+## NEXT STEP (start here next session)
 
-1. **Hardware-test Phase 1 Part A** (Neil runs it):
-   - `python jarvis_phase0.py` → confirm supervisor starts, AHK hint prints
-   - Double-click `killswitch.ahk`
-   - Press Ctrl+Alt+Space mid-speech → speech cuts
-   - Hold Ctrl+Alt+Shift+K 2s → hears "Working memory wiped, sir..."
-   - Say "reload from journal" → hears "Journal reloaded, sir."
-   - Confirm `journal.md` still exists after both operations
-
-2. **If Part A passes → commit it**, then code **Phase 1 Part B** (follow-up window).
-
-3. **Install CUDA torch** for GPU speed (independent of phases, can do anytime):
-   ```powershell
-   .venv\Scripts\activate
-   pip install torch --index-url https://download.pytorch.org/whl/cu124
-   ```
-
-4. **Phase 2** when Phase 1 is fully confirmed: Claude dispatch headless + notify-on-done
-   + budget cap. Needs `.env` with Anthropic API key.
+1. **Re-test kill switches with the new in-process hotkeys** (no AHK):
+   - Close any AHK tray icon. `python jarvis_phase0.py`.
+   - Confirm startup prints `[hotkeys] global hotkeys active — F9=STOP F10=FORGET F11=EXIT`.
+   - F9 mid-speech → cuts off (this is the bug we fixed — verify it actually works now).
+   - F10 → "Working memory wiped, sir..."  ·  F11 → "Shutting down, sir." + exits.
+   - If hotkeys don't fire over a fullscreen game, run the terminal **as Administrator**.
+2. **Test Phase 1 Part B** (follow-up window): ask something, then reply within 10s WITHOUT
+   "Hey Jarvis" → should answer; wait 10s silent → returns to wake detection.
+3. **Test Phase 2** (Claude dispatch): `pip install python-dotenv winotify keyboard`;
+   `copy .env.example .env`; set `ANTHROPIC_API_KEY` + `CLAUDE_BIN` (full path). Say
+   "Claude, create hello.txt that says hi" → ack now, "Done, sir." + toast later. Set
+   `JARVIS_BUDGET_USD=0` to confirm refusal.
+4. **If 1–3 pass → commit**, then start **Phase 3**.
+5. Independent anytime: **install CUDA torch** for GPU speed —
+   `pip install torch --index-url https://download.pytorch.org/whl/cu124`.
 
 ---
 
@@ -136,6 +159,7 @@ killswitch.ahk          OS-level hotkeys → writes signal file
 2. Never send mouse/keyboard input into Valorant (Vanguard anti-cheat).
 3. Never commit secrets — API keys in `.env` (gitignored).
 4. Don't trust memory for RealtimeSTT / Kokoro APIs — verify or isolate + flag.
-5. Mute mic while TTS plays (already done via `recorder.set_microphone(False/True)`).
+5. Mute mic while TTS plays.
 6. Web search is gated — never in default toolset.
 7. Plan before coding; commit when a phase works; stop after each phase.
+8. **Jarvis may NEVER touch its own project files** (`C:\Users\NEILG\Desktop\Jarvis\` + subfolders).

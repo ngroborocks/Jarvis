@@ -21,7 +21,9 @@ import threading
 
 import launcher
 from killswitch import watch_killswitch
+from hotkeys import start_hotkeys
 from voice import stt, tts, loop
+from agents import budget, config
 
 
 def main() -> None:
@@ -31,6 +33,15 @@ def main() -> None:
     print(f"GPUs: {gpus or 'none'}")
     print(f"Roles: {roles}")
     launcher.print_llm_pinning(roles, gpus)
+    print()
+
+    # --- agent dispatch status (Phase 2) ---
+    key_state = "set" if config.ANTHROPIC_API_KEY else "MISSING (dispatch disabled)"
+    print(f"[dispatch] Claude headless: model={config.CLAUDE_MODEL}, "
+          f"API key={key_state}")
+    print(f"[dispatch] Budget today: {budget.spent_today():.2f} / "
+          f"{config.BUDGET_USD:.2f} USD"
+          f"  (say 'Claude, <task>' to dispatch a job)")
     print()
 
     # --- build voice pieces (isolated factories; GPU-aware) ---
@@ -45,9 +56,11 @@ def main() -> None:
         name="killswitch-watcher",
     )
     ks_thread.start()
-    print("[supervisor] Kill-switch watcher started. "
-          "Run killswitch.ahk for hotkeys (Ctrl+Alt+Space = STOP, "
-          "hold Ctrl+Alt+Shift+K 2s = FORGET).")
+
+    # --- in-process global hotkeys (primary kill path; no AHK needed) ---
+    start_hotkeys(speak)
+    print("[supervisor] Kill paths ready: F9=STOP  F10=FORGET  F11=EXIT "
+          "(work in any window). Signal-file watcher also running as a fallback.")
     print()
 
     # --- voice loop (main thread; Supervisor exits when this returns) ---

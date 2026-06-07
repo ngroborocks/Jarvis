@@ -95,6 +95,62 @@ Jarvis reads `journal.md` back into working memory and confirms aloud.
 After FORGET, say **"reload from journal"** → Jarvis confirms and context is restored.
 Confirm that `journal.md` was never deleted by STOP or FORGET.
 
+### Phase 1 Part B — Follow-up window
+
+After Jarvis speaks, the mic stays hot for `FOLLOW_UP_TIMEOUT` (5s, in `voice/loop.py`)
+so you can reply **without** saying "Hey Jarvis" again. Stay quiet for 5s and it returns
+to wake-word detection. The wake-word bypass (`listen_for_followup` in `voice/stt.py`) is
+**flagged** — verify on hardware; see the FLAG comment there for fallbacks.
+
+---
+
+## Phase 2 — Claude dispatch (headless coding jobs)
+
+Say **"Claude, build me a script that…"** and the local brain hands the job to **Claude
+Code running headless** (`claude -p … --output-format json`) on a background thread. Jarvis
+acknowledges immediately ("On it, sir…"), keeps listening, and announces the result when the
+job finishes — spoken aloud **plus** a desktop toast and an optional phone push (ntfy).
+
+### Setup
+
+1. Install the new deps (already in `requirements.txt`):
+   ```powershell
+   pip install python-dotenv winotify
+   ```
+2. Copy `.env.example` to `.env` and fill it in (`.env` is gitignored — never commit it):
+   ```powershell
+   copy .env.example .env
+   ```
+   - `ANTHROPIC_API_KEY` — required.
+   - `CLAUDE_BIN` — **set this** if `claude` isn't on PATH (it wasn't during the build);
+     use the full path to `claude.cmd` / `claude.exe`.
+   - `JARVIS_BUDGET_USD` — daily spend cap (default 5.00). Dispatch refuses past it.
+   - `NTFY_TOPIC` — optional; set to push "done" notifications to your phone via ntfy.sh.
+
+### How it works
+
+| Piece | File |
+|---|---|
+| Config / secrets from `.env` | `agents/config.py` |
+| Daily USD budget ledger + cap | `agents/budget.py` (`agents_budget.json`, gitignored) |
+| Notify-on-done (desktop + phone) | `agents/notify.py` |
+| Headless `claude -p` dispatch | `agents/dispatch.py` |
+| "Claude, …" trigger in the loop | `voice/loop.py` |
+
+The Supervisor prints dispatch status at startup (model, whether the API key is set, today's
+spend vs. budget). Budget is checked **before** spend; cost is read from the job's
+`total_cost_usd` and recorded **after**. `CLAUDE_MAX_TURNS` is a coarse per-job bound.
+
+### Testing Phase 2
+
+```powershell
+python jarvis_phase0.py
+# Say: "Hey Jarvis" … then "Claude, create a file hello.txt that says hi"
+# Expect: immediate "On it, sir…", then later a spoken "Done, sir." + a desktop toast.
+```
+
+To test budget refusal, set `JARVIS_BUDGET_USD=0` in `.env` → dispatch should decline.
+
 ---
 
 ### Phase 0 — Flagged for hardware testing

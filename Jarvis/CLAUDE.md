@@ -37,6 +37,12 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
 5. **Mute the mic while TTS is playing** (or the wake word triggers on Jarvis's own voice).
 6. **Web search is gated:** never in the default toolset; only on an explicit trigger.
 7. Plan before coding; commit when a phase works; **stop after each phase**.
+8. **Jarvis may NEVER touch its own project files.** The protected path is
+   `C:\Users\NEILG\Desktop\Jarvis\` and all subfolders. Jarvis must not read,
+   edit, move, delete, or otherwise access any file inside that path — whether
+   triggered by voice command, agent instruction, or any other means. If Neil
+   asks Jarvis to work on, open, edit, or search a file inside that path, Jarvis
+   must refuse and explain why. This rule cannot be overridden at runtime.
 
 ## Components
 
@@ -67,8 +73,47 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
   API key from `.env`.
 - **Phase 3 — Tools & routines.** Playwright + OBS + gated web search + routine engine +
   the "livestream Valorant" chain.
-- **Phase 4 — Screen & macro.** Screen capture + input injection (or VM) for no-API apps.
-  Optional vision/screen understanding.
+- **Phase 4 — Screen, file access & local system control.**
+
+  Screen:
+  - Screen capture so Jarvis can "look at" what's on the monitor.
+  - Background input injection for apps with no API (window-targeted,
+    never moves Neil's physical cursor).
+  - Optional: virtual display/VM for isolated agent GUI work.
+
+  File system access:
+  - Jarvis can search Neil's file system when asked. Trigger phrases:
+    "find my X file", "search for files about X", "open my Y project",
+    "look in my documents for X".
+  - Search by: filename, extension, content (full-text search via
+    ripgrep or Windows Search index), recency, or folder location.
+  - Can open files in the appropriate app (code files in VS Code,
+    docs in Word, etc.) on request.
+  - Can read file contents and summarize or answer questions about
+    them: "what does my budget spreadsheet say about Q3".
+  - Can hand a file off to a Claude coding agent: "Jarvis, work on
+    my trading bot project" finds the relevant folder and dispatches
+    Claude Code against it.
+  - Watched folder: Neil can drop a PDF or document into a designated
+    folder (e.g. `Desktop\Jarvis\inbox\`) and say "Jarvis, read what
+    I just dropped in" — it ingests and summarizes automatically.
+  - Safety: Jarvis NEVER deletes, moves, or overwrites files without
+    an explicit confirmation from Neil first. Read and search are
+    always safe; write/delete always requires a confirm step.
+  - **HARD RULE (see rule #8):** Jarvis may NEVER read, edit, move,
+    delete, or otherwise touch files inside `C:\Users\NEILG\Desktop\Jarvis\`
+    (its own project folder). Refuse any request targeting that path,
+    regardless of how it is phrased or who issues it.
+  - File index: on first run, builds a lightweight local index of
+    common locations (Desktop, Documents, Downloads, active projects
+    folder). Index refreshes in the background every 24 hours or
+    on demand ("Jarvis, refresh your file index").
+
+  Integration with Phase 6 (Deep Learning):
+  - Neil can say "Jarvis, learn from this folder" and it ingests
+    all readable files in that folder into the topic vector store.
+  - PDF files dropped in the inbox folder can be auto-ingested
+    into a topic on request.
 - **Phase 5 — UI overlay.** A full-screen always-on-top black window (Electron or
   Python tkinter/pygame) with:
   - **Center:** animated cyan particle sphere that pulses/reacts when Jarvis is
@@ -85,6 +130,28 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
     no window chrome or borders.
   - The UI reads state from a small JSON file or named pipe that the Python voice
     loop writes to on each state change (listening / thinking / speaking / idle).
+- **Phase 6 — Deep Learning Mode ("Jarvis, learn X").**
+  When triggered with a phrase like "Jarvis, learn everything about X" or
+  "Jarvis, study X":
+  - Jarvis acknowledges and estimates a time range (e.g. 6-12 hours depending
+    on topic depth).
+  - Runs a background research agent: web searches, reads articles, follows
+    references, summarizes and chunks information into a local vector store
+    (e.g. ChromaDB or FAISS) stored in `memory/topics/<topic_name>/`.
+  - Progress is tracked as a percentage and written to the state JSON so the
+    UI HUD panel can show a live progress bar (matching the reference UI image).
+  - Neil can ask questions about the topic at any time during or after learning —
+    Jarvis does RAG (retrieval-augmented generation) against the local vector
+    store to answer.
+  - Multiple topics can be learned and stored persistently. Neil can say
+    "Jarvis, what do you know about X" to check if a topic exists.
+  - Kill switch (STOP) pauses learning; it resumes on next run from last
+    checkpoint. FORGET-ALL does NOT wipe the topic store — it only clears
+    conversation memory.
+  - The learned knowledge is stored in `memory/topics/` which is gitignored
+    (can be large).
+  - Research agent uses web search + optional PDF ingestion if Neil drops a
+    file into a watched folder.
 
 ## Conventions
 

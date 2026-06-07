@@ -1,0 +1,56 @@
+"""
+Config for agent dispatch (Phase 2).
+
+Reads secrets + tunables from .env at runtime (CLAUDE.md hard rule #3 — never
+commit secrets; .env is gitignored). Every Claude-dispatch knob lives here so the
+dispatcher stays clean and everything tunable is in one place.
+
+python-dotenv is optional: if it isn't installed yet (e.g. during Phase 0/1
+hardware testing) we fall back to the real process environment, so importing this
+module never breaks the voice stack.
+"""
+
+import os
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()                      # reads .env from CWD / nearest parent
+except ImportError:
+    pass                               # rely on real environment variables
+
+
+def _get(name: str, default: str) -> str:
+    return os.getenv(name, default)
+
+
+# --- Anthropic / Claude Code CLI ---
+ANTHROPIC_API_KEY = _get("ANTHROPIC_API_KEY", "")
+
+# Path to the Claude Code CLI. [FLAG] `claude` was NOT on PATH during the Phase 2
+# build — set CLAUDE_BIN in .env to the full path (e.g. ...\npm\claude.cmd) if the
+# bare name doesn't resolve on hardware.
+CLAUDE_BIN = _get("CLAUDE_BIN", "claude")
+
+CLAUDE_MODEL = _get("CLAUDE_MODEL", "claude-sonnet-4-6")
+
+# Permission mode for headless runs. No human is at the keyboard to approve, so a
+# non-interactive mode is required: acceptEdits | bypassPermissions | plan | default.
+# Default acceptEdits lets the job edit files but still blocks the riskier actions;
+# use bypassPermissions only for jobs you fully trust.
+CLAUDE_PERMISSION_MODE = _get("CLAUDE_PERMISSION_MODE", "acceptEdits")
+
+# Hard per-job turn cap — a coarse cost bound even before the dollar ledger.
+CLAUDE_MAX_TURNS = int(_get("CLAUDE_MAX_TURNS", "30"))
+
+# Where dispatched jobs run (Claude edits files here). Defaults to CWD.
+CLAUDE_WORKDIR = _get("CLAUDE_WORKDIR", os.getcwd())
+
+# Wall-clock safety timeout for a single job (seconds).
+CLAUDE_TIMEOUT_S = int(_get("CLAUDE_TIMEOUT_S", str(30 * 60)))
+
+# --- Budget cap (runaway-job brake) ---
+BUDGET_USD = float(_get("JARVIS_BUDGET_USD", "5.00"))
+
+# --- Phone notifications (optional) ---
+NTFY_TOPIC = _get("NTFY_TOPIC", "")               # ntfy.sh topic; empty = disabled
+NTFY_SERVER = _get("NTFY_SERVER", "https://ntfy.sh")
