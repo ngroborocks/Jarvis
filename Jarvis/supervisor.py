@@ -25,6 +25,19 @@ from hotkeys import start_hotkeys
 from voice import stt, tts, loop
 from agents import budget, config
 
+# Rule #8 (self-modification protection), software layer. Re-exported from the
+# single source of truth in security/paths.py so callers can do
+# `from supervisor import is_protected_path` as the spec describes, while the
+# logic stays defined once. ANY shell command, working directory, or file path
+# Jarvis is about to act on must pass through these BEFORE execution — in
+# particular before any subprocess.run(), os.system(), or shell tool call.
+from security.paths import (          # noqa: F401  (re-exported for callers)
+    PROTECTED_ROOT,
+    is_protected_path,
+    check_command_safety,
+    assert_safe_workdir,
+)
+
 
 def main() -> None:
     # --- hardware detection + role assignment ---
@@ -42,6 +55,10 @@ def main() -> None:
     print(f"[dispatch] Budget today: {budget.spent_today():.2f} / "
           f"{config.BUDGET_USD:.2f} USD"
           f"  (say 'Claude, <task>' to dispatch a job)")
+    workdir_ok = not is_protected_path(config.CLAUDE_WORKDIR)
+    print(f"[dispatch] Job workdir: {config.CLAUDE_WORKDIR} "
+          f"({'OK — outside project' if workdir_ok else 'BLOCKED — inside Jarvis (rule #8)'})")
+    print(f"[security] Rule #8 active — protected folder: {PROTECTED_ROOT}")
     print()
 
     # --- build voice pieces (isolated factories; GPU-aware) ---

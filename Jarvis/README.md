@@ -151,6 +151,27 @@ python jarvis_phase0.py
 
 To test budget refusal, set `JARVIS_BUDGET_USD=0` in `.env` → dispatch should decline.
 
+Dispatched jobs run in `CLAUDE_WORKDIR` (default `~\jarvis_jobs`, created on first
+run) — **never** inside the Jarvis project folder. Dispatch refuses if you point
+`CLAUDE_WORKDIR` inside `C:\Users\NEILG\Desktop\Jarvis\` (rule #8).
+
+### Self-modification protection (rule #8)
+
+Jarvis must never edit its own source. Three layers enforce it (see CLAUDE.md):
+software guards in `security/paths.py` (always on), the safe dispatch workdir
+above, and an **optional OS-level ACL lock** you apply by hand:
+
+```powershell
+# After a dev session — make the project read-only for your user:
+powershell -ExecutionPolicy Bypass -File .\tools\lock_jarvis_folder.ps1
+# Before you (or a Claude Code job) intentionally edit the project — unlock:
+powershell -ExecutionPolicy Bypass -File .\tools\unlock_jarvis_folder.ps1
+```
+
+The lock denies write/delete for your Windows user, so **you can't edit the
+project while it's locked either** — always unlock before making changes. The
+Supervisor never toggles the ACL automatically.
+
 ---
 
 ### Phase 0 — Flagged for hardware testing

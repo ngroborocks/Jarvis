@@ -44,6 +44,22 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
    asks Jarvis to work on, open, edit, or search a file inside that path, Jarvis
    must refuse and explain why. This rule cannot be overridden at runtime.
 
+   **Enforcement:** the Jarvis project folder is protected at three layers:
+   - **OS level:** Windows ACL sets the Jarvis folder to read-only for the
+     runtime user account when Jarvis is running. (Applied manually via
+     `tools/lock_jarvis_folder.ps1`; undo with `tools/unlock_jarvis_folder.ps1` —
+     the Supervisor does not auto-toggle it, since a crash could leave it in an
+     unpredictable state and the runtime and dev user are the same account.)
+   - **Supervisor level:** `security/paths.py` maintains the protected root and
+     exposes `is_protected_path()` / `check_command_safety()` / `assert_safe_workdir()`
+     (re-exported from `supervisor.py`). Any tool call, file path, or shell command
+     that targets those paths is intercepted before execution.
+   - **Agent level:** any Claude Code dispatch (Phase 2+) is launched with a
+     working directory explicitly set OUTSIDE the Jarvis folder
+     (`CLAUDE_WORKDIR`, default `~\jarvis_jobs`) — dispatch refuses if it ever
+     points inside the protected folder, so a job physically cannot edit Jarvis's
+     own source.
+
 ## Components
 
 - **GPU launcher:** detect GPUs via `nvidia-smi`; assign roles (1 card = shared; 2+ = biggest

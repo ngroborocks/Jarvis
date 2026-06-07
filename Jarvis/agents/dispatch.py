@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from agents import budget, config
+from security.paths import assert_safe_workdir, check_command_safety
 
 
 @dataclass
@@ -73,8 +74,15 @@ def _run(prompt: str, on_done: Callable[[JobResult], None]) -> None:
         env = os.environ.copy()
         if config.ANTHROPIC_API_KEY:
             env["ANTHROPIC_API_KEY"] = config.ANTHROPIC_API_KEY
+        cmd = _build_cmd(prompt)
+        # Rule #8, agent layer: the job must run OUTSIDE the Jarvis folder, and no
+        # argument may reference it. Re-checked here (defence in depth) even though
+        # dispatch() already validated the workdir before spawning this thread.
+        assert_safe_workdir(config.CLAUDE_WORKDIR)
+        check_command_safety(cmd)
+        os.makedirs(config.CLAUDE_WORKDIR, exist_ok=True)
         proc = subprocess.run(
-            _build_cmd(prompt),
+            cmd,
             cwd=config.CLAUDE_WORKDIR,
             env=env,
             capture_output=True,
@@ -88,6 +96,9 @@ def _run(prompt: str, on_done: Callable[[JobResult], None]) -> None:
     except subprocess.TimeoutExpired:
         result = JobResult(False, "The job timed out, sir.",
                            f"exceeded {config.CLAUDE_TIMEOUT_S}s", 0.0, 0)
+    except PermissionError as e:
+        result = JobResult(False, "I won't run a job inside my own project folder, sir.",
+                           str(e), 0.0, 0)
     except Exception as e:
         result = JobResult(False, "The job failed, sir.", str(e), 0.0, 0)
 
@@ -107,6 +118,13 @@ def dispatch(prompt: str, on_done: Callable[[JobResult], None]) -> str:
         return "I don't have an API key configured, sir. Add it to the env file."
     if not prompt.strip():
         return "What would you like me to dispatch, sir?"
+    # Rule #8: never let a job run inside the Jarvis project folder. Refuse up
+    # front (before any thread/spend) so the spoken ack is immediate and honest.
+    try:
+        assert_safe_workdir(config.CLAUDE_WORKDIR)
+    except PermissionError:
+        return ("I won't run a job inside my own project folder, sir. "
+                "Point CLAUDE_WORKDIR somewhere outside the Jarvis folder.")
     if not budget.can_dispatch():
         return (f"That would exceed today's budget, sir. I've spent "
                 f"{budget.spent_today():.2f} of {config.BUDGET_USD:.2f} dollars.")

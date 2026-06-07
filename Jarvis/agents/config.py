@@ -42,8 +42,15 @@ CLAUDE_PERMISSION_MODE = _get("CLAUDE_PERMISSION_MODE", "acceptEdits")
 # Hard per-job turn cap — a coarse cost bound even before the dollar ledger.
 CLAUDE_MAX_TURNS = int(_get("CLAUDE_MAX_TURNS", "30"))
 
-# Where dispatched jobs run (Claude edits files here). Defaults to CWD.
-CLAUDE_WORKDIR = _get("CLAUDE_WORKDIR", os.getcwd())
+# Where dispatched jobs run (Claude edits files here). MUST be outside the Jarvis
+# project folder (CLAUDE.md rule #8) — a job with acceptEdits running inside the
+# repo could rewrite Jarvis's own source. Default to a dedicated sandbox under the
+# user profile, NOT os.getcwd() (which would usually be the Jarvis repo). Override
+# in .env; dispatch refuses if this ever points inside the protected folder.
+CLAUDE_WORKDIR = _get(
+    "CLAUDE_WORKDIR",
+    os.path.join(os.path.expanduser("~"), "jarvis_jobs"),
+)
 
 # Wall-clock safety timeout for a single job (seconds).
 CLAUDE_TIMEOUT_S = int(_get("CLAUDE_TIMEOUT_S", str(30 * 60)))

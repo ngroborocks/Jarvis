@@ -18,9 +18,11 @@ import threading
 from datetime import date
 
 from agents import config
+from state import _CODE_DIR
 
-# Runtime ledger; gitignored alongside journal.md.
-LEDGER = "agents_budget.json"
+# Runtime ledger; gitignored alongside journal.md. Anchored to the code dir (not
+# CWD) so the daily ledger is consistent regardless of where Jarvis was launched.
+LEDGER = os.path.join(_CODE_DIR, "agents_budget.json")
 _lock = threading.Lock()
 
 

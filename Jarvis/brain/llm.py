@@ -7,6 +7,8 @@ be reloaded later (Phase 1). The Ollama call is isolated here so the model is
 swappable without touching the voice loop.
 """
 
+import threading
+
 import ollama
 
 from state import JOURNAL
@@ -21,12 +23,22 @@ PERSONA = (
 # Working memory (RAM). messages[0] is the persona and is preserved across FORGET.
 messages: list[dict[str, str]] = [{"role": "system", "content": PERSONA}]
 
+# Guards mutations of `messages` so a FORGET (kill-switch thread) can't interleave
+# with an in-flight think() (main loop) and leave a half-written exchange behind.
+_mem_lock = threading.Lock()
+
 
 def think(user_text: str) -> str:
     """Send working memory to the local model, return the reply, journal it."""
-    messages.append({"role": "user", "content": user_text})
-    reply = ollama.chat(model=MODEL, messages=messages)["message"]["content"]
-    messages.append({"role": "assistant", "content": reply})
+    with _mem_lock:
+        messages.append({"role": "user", "content": user_text})
+        snapshot = list(messages)
+    reply = ollama.chat(model=MODEL, messages=snapshot)["message"]["content"]
+    with _mem_lock:
+        # If a FORGET landed mid-call, messages was wiped — don't resurrect the
+        # exchange into working memory; only journal it below.
+        if messages and messages[-1].get("content") == user_text:
+            messages.append({"role": "assistant", "content": reply})
     with open(JOURNAL, "a", encoding="utf-8") as f:        # append-only journal
         f.write(f"- **You:** {user_text}\n- **Jarvis:** {reply}\n\n")
     return reply
@@ -34,7 +46,8 @@ def think(user_text: str) -> str:
 
 def forget() -> None:
     """Wipe working memory but keep the persona (and the journal file on disk)."""
-    del messages[1:]
+    with _mem_lock:
+        del messages[1:]
 
 
 def reload_journal() -> str:
@@ -55,12 +68,13 @@ def reload_journal() -> str:
     # Inject the journal as a conversation recap so the LLM has the context on
     # the next think() call. Uses a user+assistant pair so it fits naturally into
     # the messages format without requiring a persona change.
-    messages.append({
-        "role": "user",
-        "content": f"[Journal reload] Here is our conversation history:\n{content}",
-    })
-    messages.append({
-        "role": "assistant",
-        "content": "Understood, sir. I've reloaded the conversation history from the journal.",
-    })
+    with _mem_lock:
+        messages.append({
+            "role": "user",
+            "content": f"[Journal reload] Here is our conversation history:\n{content}",
+        })
+        messages.append({
+            "role": "assistant",
+            "content": "Understood, sir. I've reloaded the conversation history from the journal.",
+        })
     return "Journal reloaded, sir."

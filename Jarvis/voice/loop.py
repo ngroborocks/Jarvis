@@ -36,8 +36,11 @@ FOLLOW_UP_TIMEOUT = 10.0
 _RELOAD_TRIGGERS = ("reload from journal", "reload journal", "reload the journal")
 
 # Phrases that route a turn to Claude Code headless dispatch (Phase 2).
+# Only the ADDRESS form counts (utterance starts with one of these): a bare
+# "claude" substring match fired a paid headless job on any sentence that merely
+# mentioned Claude (e.g. "what do you think of Claude?"), so dispatch must be the
+# opening address, not an incidental mention.
 _DISPATCH_PREFIXES = ("hey claude,", "hey claude", "claude,", "claude")
-_DISPATCH_TRIGGERS = ("dispatch", "claude")
 
 # Serializes TTS so a background job's done-announcement can't overlap a live
 # turn's reply (both go through _say).
@@ -50,8 +53,8 @@ def _is_reload(text: str) -> bool:
 
 
 def _is_dispatch(text: str) -> bool:
-    t = text.lower()
-    return any(trigger in t for trigger in _DISPATCH_TRIGGERS)
+    t = text.strip().lower()
+    return any(t.startswith(pre) for pre in _DISPATCH_PREFIXES)
 
 
 def _dispatch_prompt(text: str) -> str:

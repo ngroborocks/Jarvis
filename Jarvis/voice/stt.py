@@ -18,6 +18,7 @@ import threading
 
 from RealtimeSTT import AudioToTextRecorder
 
+from state import STOP
 from voice.gpu import resolve_device
 
 
@@ -59,29 +60,54 @@ def listen_for_followup(recorder, timeout: float) -> str | None:
     Temporarily clears recorder.wake_words so AudioToTextRecorder skips
     wake-word detection and starts transcribing immediately.
 
+    Returns None on timeout OR if STOP fires (so a mid-conversation F9 ends the
+    follow-up chain immediately instead of waiting out the full timeout).
+
+    On exit we abort the background recorder thread so it does NOT stay blocked
+    inside recorder.text() — otherwise the orphan would still be reading when the
+    outer loop calls recorder.text() again, giving two concurrent reads on one
+    recorder (the bug this fix closes).
+
     [FLAG – verify on hardware. If follow-up is never captured:
       1. Check recorder.wake_words is mutable at runtime (not frozen at init).
       2. Try setting recorder.wakeword_backend = None temporarily instead.
-      3. If a timed-out thread races with the next wake-word call, add
-         recorder.abort() in the finally block before restoring wake_words
-         (verify the method exists in your installed RealtimeSTT version).]
+      3. recorder.abort() is assumed to exist in your installed RealtimeSTT
+         version; if not, swap for the correct cancel/stop call.]
     """
     result: list[str] = []
     done = threading.Event()
     orig_wake_words = getattr(recorder, "wake_words", None)
 
     def _listen() -> None:
-        text = recorder.text()
-        if text and text.strip():
-            result.append(text.strip())
-        done.set()
+        try:
+            text = recorder.text()
+            if text and text.strip():
+                result.append(text.strip())
+        finally:
+            done.set()
 
     try:
         recorder.wake_words = ""
         t = threading.Thread(target=_listen, daemon=True)
         t.start()
-        done.wait(timeout=timeout)
+        # Wake on speech, timeout, or STOP — poll so STOP can break us out early.
+        deadline = timeout
+        step = 0.1
+        while deadline > 0 and not done.is_set():
+            if STOP.is_set():
+                break
+            done.wait(timeout=min(step, deadline))
+            deadline -= step
     finally:
+        # Free the recorder for the next read: abort the in-flight capture so the
+        # _listen thread doesn't stay blocked inside recorder.text().
+        if not done.is_set():
+            abort = getattr(recorder, "abort", None)
+            if callable(abort):
+                try:
+                    abort()
+                except Exception as e:
+                    print(f"[stt] follow-up abort failed: {e}")
         if orig_wake_words is not None:
             recorder.wake_words = orig_wake_words
 
