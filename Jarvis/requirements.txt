@@ -33,3 +33,11 @@ keyboard
 #                 falls back to a console line if it's missing).
 python-dotenv
 winotify
+
+# --- Phase 3B/3C: tools (all optional; imported lazily inside each tool, so the
+# voice stack still runs if these aren't installed — the tool just reports it) ---
+# playwright   : browser control. After install run:  playwright install chromium
+# obsws-python : OBS control over obs-websocket v5.
+# Web search uses the stdlib (DuckDuckGo Instant Answer API) — no package needed.
+playwright
+obsws-python

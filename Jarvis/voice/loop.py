@@ -28,6 +28,13 @@ from voice.stt import listen_for_followup
 from agents import dispatch as agent_dispatch
 from agents import notify
 from routines import engine as routines
+from tools import registry
+
+# Explicit web-search triggers (rule #6: gated; only these phrases open the gate).
+_WEBSEARCH_PREFIXES = (
+    "search the web for", "search online for", "search the internet for",
+    "look up", "google", "web search",
+)
 
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
 # wake word. Bumped from 5s — gives more time to start a follow-up.
@@ -56,6 +63,25 @@ def _is_reload(text: str) -> bool:
 def _is_dispatch(text: str) -> bool:
     t = text.strip().lower()
     return any(t.startswith(pre) for pre in _DISPATCH_PREFIXES)
+
+
+def _websearch_query(text: str) -> str | None:
+    """Return the search query if `text` is an explicit web-search request, else None."""
+    t = text.strip().lower()
+    for pre in _WEBSEARCH_PREFIXES:
+        if t.startswith(pre):
+            return text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
+def _do_websearch(query: str) -> str:
+    """Run the GATED web-search tool (rule #6 — explicit opt-in only here)."""
+    if not query:
+        return "What would you like me to search for, sir?"
+    try:
+        return registry.run("web_search", query, allow_gated=True)
+    except registry.ToolError as e:
+        return f"I couldn't search just now, sir. ({e})"
 
 
 def _dispatch_prompt(text: str) -> str:
@@ -105,12 +131,16 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # Order: dispatch + reload (explicit), then routines (deterministic,
             # taught rules), then the LLM as the fallback. routines.handle returns
             # None when the utterance isn't a routine, so normal turns fall through.
-            routine_reply = None if _is_dispatch(user_text) or _is_reload(user_text) \
-                else routines.handle(user_text)
+            search_query = _websearch_query(user_text)
+            is_special = _is_dispatch(user_text) or _is_reload(user_text) \
+                or search_query is not None
+            routine_reply = None if is_special else routines.handle(user_text)
             if _is_dispatch(user_text):
                 reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
             elif _is_reload(user_text):
                 reply = llm.reload_journal()
+            elif search_query is not None:
+                reply = _do_websearch(search_query)
             elif routine_reply is not None:
                 reply = routine_reply
             else:

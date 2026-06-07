@@ -63,6 +63,15 @@ def main() -> None:
     print(f"[dispatch] Job workdir: {config.CLAUDE_WORKDIR} "
           f"({'OK — outside project' if workdir_ok else 'BLOCKED — inside Jarvis (rule #8)'})")
     print(f"[security] Rule #8 active — protected folder: {PROTECTED_ROOT}")
+
+    # --- register Phase 3 tools + seed default routines ---
+    from tools import bootstrap
+    from routines import store as routine_store
+    tool_names = bootstrap.register_all()
+    seeded = routine_store.seed_defaults()
+    print(f"[tools] registered: {', '.join(tool_names)}")
+    print(f"[routines] {len(routine_store.load())} loaded"
+          + (f" (seeded defaults: {', '.join(seeded)})" if seeded else ""))
     print()
 
     # --- build voice pieces (isolated factories; GPU-aware) ---

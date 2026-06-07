@@ -71,3 +71,33 @@ def remove(name: str) -> bool:
         save(routines)
         return True
     return False
+
+
+# Default routines seeded on first run so the Phase 3C chain works out of the box.
+# Only added if a routine of that name doesn't already exist — user edits win.
+_DEFAULTS = {
+    "stream": {
+        "trigger": "start my stream",
+        "actions": [{"tool": "start_stream", "args": {}}],
+    },
+    "valorant": {
+        "trigger": "launch valorant",
+        "actions": [
+            {"tool": "launch_valorant", "args": {}},
+            {"tool": "open_twitch_chat", "args": {}},
+        ],
+    },
+}
+
+
+def seed_defaults() -> list[str]:
+    """Add any missing default routines. Returns the names actually added."""
+    routines = load()
+    added = []
+    for name, spec in _DEFAULTS.items():
+        if name not in routines:
+            routines[name] = spec
+            added.append(name)
+    if added:
+        save(routines)
+    return added

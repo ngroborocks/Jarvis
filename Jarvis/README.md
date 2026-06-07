@@ -205,6 +205,36 @@ python -m tests.test_phase3a
 
 ---
 
+## Phase 3B/3C — Tools + the livestream chain
+
+External capabilities, each isolated behind its module and **lazily imported** so
+a missing optional package never breaks the voice stack — the tool just reports
+it. Registered at startup by `tools/bootstrap.py`.
+
+| Tool | Module | Notes |
+|---|---|---|
+| `launch_app`, `launch_valorant` | `tools/launch.py` | Launch only — never sends input into the game (rule #2) |
+| `obs_start_stream`/`obs_stop_stream`/`obs_scene` | `tools/obs.py` | obs-websocket v5; set `OBS_PORT`/`OBS_PASSWORD` in `.env` |
+| `open_url`, `open_twitch_chat` | `tools/browser.py` | Playwright persistent profile; falls back to default browser |
+| `web_search` | `tools/websearch.py` | **GATED** (rule #6) — only via explicit "search the web for…" |
+| `start_stream` | `tools/streaming.py` | The chain: Valorant + OBS + Twitch chat |
+
+**Seeded routines** (added on first run, your edits win): *"start my stream"* →
+`start_stream`; *"launch valorant"* → launch + open Twitch chat.
+
+**Web search is gated:** it only fires on phrases like *"search the web for …"*,
+*"look up …"*, *"google …"* — never in normal conversation.
+
+Install the optional tool deps:
+```powershell
+pip install playwright obsws-python
+playwright install chromium
+```
+Configure `.env` from `.env.example` (OBS port/password, Valorant launch path,
+Twitch chat URL, browser profile dir).
+
+---
+
 ### Phase 0 — Flagged for hardware testing
 
 The fast-moving voice libraries are isolated behind single factory functions and

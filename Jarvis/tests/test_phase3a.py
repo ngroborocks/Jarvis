@@ -86,11 +86,46 @@ def test_survives_forget_independence():
     print("ok  routines survive forget")
 
 
+def test_bootstrap_registers_external_tools():
+    from tools import bootstrap
+    names = bootstrap.register_all()
+    for expected in ("launch_app", "launch_valorant", "obs_start_stream",
+                     "open_url", "open_twitch_chat", "web_search", "start_stream"):
+        assert expected in names, f"missing tool: {expected}"
+    print("ok  external tools registered")
+
+
+def test_web_search_is_gated():
+    from tools import bootstrap
+    bootstrap.register_all()
+    # Gated: refused without explicit opt-in...
+    try:
+        registry.run("web_search", "anything")
+        assert False, "web_search ran without opt-in"
+    except registry.ToolError:
+        pass
+    print("ok  web_search gated by default")
+
+
+def test_seed_defaults():
+    _fresh_store()
+    added = store.seed_defaults()
+    assert "stream" in added and "valorant" in added
+    routines = store.load()
+    assert routines["valorant"]["actions"][0]["tool"] == "launch_valorant"
+    # Idempotent: a second seed adds nothing.
+    assert store.seed_defaults() == []
+    print("ok  seed defaults (idempotent)")
+
+
 if __name__ == "__main__":
     test_registry_gating()
     test_teach_when_say()
     test_match_and_fire()
     test_add_delete_list()
+    test_bootstrap_registers_external_tools()
+    test_web_search_is_gated()
+    test_seed_defaults()
     try:
         test_survives_forget_independence()
     except Exception as e:

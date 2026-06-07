@@ -1,0 +1,24 @@
+"""
+Tool bootstrap (Phase 3B/3C).
+
+Importing these modules runs their registry.register(...) calls (the heavy deps —
+Playwright, obs-websocket — are imported lazily INSIDE each tool, so importing the
+modules here is cheap and never fails on a missing optional package). The
+Supervisor calls register_all() once at startup.
+
+register_all() is best-effort per module so one broken import can't take down the
+rest of the toolset.
+"""
+
+from tools import registry
+
+
+def register_all() -> list[str]:
+    """Import + register every external tool. Returns the final tool name list."""
+    for mod in ("tools.launch", "tools.obs", "tools.browser",
+                "tools.websearch", "tools.streaming"):
+        try:
+            __import__(mod)
+        except Exception as e:                  # never let one bad module block others
+            print(f"[tools] failed to register {mod}: {e}")
+    return registry.names()
