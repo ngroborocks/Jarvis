@@ -41,6 +41,40 @@ _AI_PROVIDER_PREFIXES = {
     "ask gemini": "gemini", "ask grok": "grok", "ask grock": "grok",
 }
 
+# Claude hand-off trigger (Phase 4B): "work on my X project" -> find dir -> dispatch.
+_HANDOFF_PREFIXES = (
+    "work on my", "work on the", "open my project", "dispatch to my",
+    "hand off to claude", "give claude my",
+)
+
+# File access triggers (Phase 4A).
+_FILE_SEARCH_PREFIXES = (
+    "find my", "find a", "search for files", "search for a file",
+    "look for a file", "where is my", "where's my",
+)
+_FILE_OPEN_PREFIXES = (
+    "open my", "open the file", "open file",
+)
+_FILE_SUMMARIZE_PREFIXES = (
+    "what does my", "what's in my", "summarize my", "summarise my",
+    "read my", "read the file",
+)
+
+# Inbox trigger (Phase 4B).
+_INBOX_TRIGGERS = (
+    "read what i just dropped in", "read the inbox", "what did i drop in",
+    "summarize the inbox", "check the inbox",
+)
+
+# Index refresh trigger (Phase 4B).
+_INDEX_REFRESH_TRIGGERS = ("refresh your file index", "refresh the file index",
+                            "rebuild your file index")
+
+# Screen triggers (Phase 4C).
+_SCREEN_CAPTURE_PREFIXES = ("take a screenshot", "screenshot", "capture my screen")
+_SCREEN_DESCRIBE_PREFIXES = ("what's on my screen", "what is on my screen",
+                              "describe my screen", "look at my screen")
+
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
 # wake word. Bumped from 5s — gives more time to start a follow-up.
 FOLLOW_UP_TIMEOUT = 10.0
@@ -96,6 +130,79 @@ def _do_websearch(query: str) -> str:
         return registry.run("web_search", query, allow_gated=True)
     except registry.ToolError as e:
         return f"I couldn't search just now, sir. ({e})"
+
+
+def _file_op(text: str) -> tuple[str, str] | None:
+    """Return (op, arg) if text matches a file trigger, else None.
+    op is one of: search, open, summarize."""
+    t = text.strip().lower()
+    for pre in _FILE_SEARCH_PREFIXES:
+        if t.startswith(pre):
+            return "search", text.strip()[len(pre):].strip(" ,.?")
+    for pre in _FILE_OPEN_PREFIXES:
+        if t.startswith(pre):
+            return "open", text.strip()[len(pre):].strip(" ,.?")
+    for pre in _FILE_SUMMARIZE_PREFIXES:
+        if t.startswith(pre):
+            return "summarize", text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
+def _handoff_project(text: str) -> str | None:
+    """Return project name if text is a 'work on my X project' request, else None."""
+    t = text.strip().lower()
+    for pre in _HANDOFF_PREFIXES:
+        if t.startswith(pre):
+            return text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
+def _do_handoff(project_name: str, on_done) -> str:
+    """Find a project folder and dispatch a Claude Code job against it."""
+    if not project_name:
+        return "Which project, sir?"
+    from pathlib import Path
+    from tools.files import _SEARCH_ROOTS
+    from security.paths import assert_safe_workdir
+    # Find the first directory whose name contains the project name.
+    pn = project_name.lower().rstrip(" project")
+    found_dir = None
+    for root in _SEARCH_ROOTS:
+        for p in root.iterdir() if root.exists() else []:
+            if p.is_dir() and pn in p.name.lower():
+                found_dir = p
+                break
+        if found_dir:
+            break
+    if not found_dir:
+        return f"I couldn't find a project folder matching {project_name!r}, sir."
+    try:
+        assert_safe_workdir(str(found_dir))
+    except PermissionError:
+        return "That project is inside my own folder, sir. I won't dispatch there."
+    import os
+    from agents import config as agent_config
+    original = agent_config.CLAUDE_WORKDIR
+    agent_config.CLAUDE_WORKDIR = str(found_dir)
+    reply = agent_dispatch.dispatch(
+        f"Review and improve the project in the current directory.", on_done)
+    agent_config.CLAUDE_WORKDIR = original
+    return reply
+
+
+def _do_file_op(op: str, arg: str) -> str:
+    if not arg:
+        return "What file, sir?"
+    try:
+        if op == "search":
+            return registry.run("file_search", arg)
+        if op == "open":
+            return registry.run("file_open", arg)
+        if op == "summarize":
+            return registry.run("file_summarize", arg)
+    except registry.ToolError as e:
+        return f"I had trouble with that file, sir. ({e})"
+    return "I'm not sure what to do with that file, sir."
 
 
 def _do_ai_search(provider: str, query: str) -> str:
@@ -155,10 +262,20 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # Order: dispatch + reload (explicit), then routines (deterministic,
             # taught rules), then the LLM as the fallback. routines.handle returns
             # None when the utterance isn't a routine, so normal turns fall through.
+            t_low = user_text.strip().lower()
             ai_req = _ai_provider_request(user_text)
             search_query = _websearch_query(user_text)
-            is_special = _is_dispatch(user_text) or _is_reload(user_text) \
-                or ai_req is not None or search_query is not None
+            file_req = _file_op(user_text)
+            handoff_project = _handoff_project(user_text)
+            is_inbox = any(t in t_low for t in _INBOX_TRIGGERS)
+            is_index_refresh = any(t in t_low for t in _INDEX_REFRESH_TRIGGERS)
+            is_screen_capture = any(t_low.startswith(t) for t in _SCREEN_CAPTURE_PREFIXES)
+            is_screen_describe = any(t_low.startswith(t) for t in _SCREEN_DESCRIBE_PREFIXES)
+            is_special = (_is_dispatch(user_text) or _is_reload(user_text)
+                          or ai_req is not None or search_query is not None
+                          or file_req is not None or handoff_project is not None
+                          or is_inbox or is_index_refresh
+                          or is_screen_capture or is_screen_describe)
             routine_reply = None if is_special else routines.handle(user_text)
             if _is_dispatch(user_text):
                 reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
@@ -168,6 +285,18 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 reply = _do_ai_search(*ai_req)
             elif search_query is not None:
                 reply = _do_websearch(search_query)
+            elif handoff_project is not None:
+                reply = _do_handoff(handoff_project, on_done)
+            elif is_inbox:
+                reply = registry.run("inbox_read")
+            elif is_index_refresh:
+                reply = registry.run("index_refresh")
+            elif file_req is not None:
+                reply = _do_file_op(*file_req)
+            elif is_screen_describe:
+                reply = registry.run("screen_describe")
+            elif is_screen_capture:
+                reply = registry.run("screen_capture")
             elif routine_reply is not None:
                 reply = routine_reply
             else:

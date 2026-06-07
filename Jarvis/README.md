@@ -243,6 +243,40 @@ Twitch chat URL, browser profile dir).
 
 ---
 
+## Phase 4 — Screen, File Access & Local System Control
+
+### Phase 4A — File search, read, open, summarize
+
+Trigger phrases (intercepted before the LLM):
+
+| Say | Action |
+|---|---|
+| "find my budget spreadsheet" | name + content search across Desktop/Docs/Downloads/projects |
+| "open my trading bot project" | `os.startfile` — opens in default app |
+| "what does my readme say" | read + LLM summary |
+| "summarize my notes.txt" | same |
+
+Rule #8 enforced on every file operation — the Jarvis project folder is refused.
+Content search uses `ripgrep` when available, pure-Python fallback otherwise.
+
+### Phase 4B — File index + inbox watcher + Claude hand-off
+
+- **Background index** (`tools/file_index.py`): rebuilt every 24h (daemon thread started at supervisor startup); `"refresh your file index"` triggers an on-demand rebuild.
+- **Inbox watcher** (`tools/inbox.py`): drop a file into `~/Desktop/jarvis_inbox/`; say *"read what I just dropped in"* → Jarvis summarizes it. Uses `watchdog` for real-time detection (falls back to on-demand polling if missing).
+- **Claude hand-off**: *"work on my trading bot project"* → searches for a matching folder → dispatches a Claude Code job with that dir as the workdir. Refuses if the folder is inside the Jarvis project (rule #8).
+
+### Phase 4C — Screen capture + background input injection
+
+- **Screen capture** (`tools/screen.py`): *"take a screenshot"* saves to `%TEMP%\jarvis_screenshots\latest.png`; *"what's on my screen"* / *"describe my screen"* sends it to Gemini Flash for a spoken description (needs `GEMINI_API_KEY`). Uses `mss` (pip install mss), falls back to Pillow.
+- **Input injection** (`tools/input_inject.py`): window-targeted keystrokes/typing via `pywinauto` — never moves your physical cursor. **Valorant/Vanguard/Riot Client are hard-blocked** (rule #2).
+
+Install optional deps:
+```powershell
+pip install mss Pillow watchdog pywinauto
+```
+
+---
+
 ### Phase 0 — Flagged for hardware testing
 
 The fast-moving voice libraries are isolated behind single factory functions and

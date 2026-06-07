@@ -149,6 +149,53 @@ def test_ai_search_gated_and_no_key():
     print("ok  ai_search gated + no-key detection")
 
 
+def test_phase4_tools_registered():
+    from tools import bootstrap
+    names = bootstrap.register_all()
+    for expected in ("file_search", "file_read", "file_open", "file_summarize",
+                     "index_refresh", "index_lookup", "inbox_latest", "inbox_read",
+                     "screen_capture", "screen_describe",
+                     "inject_type", "inject_keys"):
+        assert expected in names, f"missing tool: {expected}"
+    print("ok  Phase 4 tools registered")
+
+
+def test_file_search_rule8():
+    from tools.files import _file_search
+    from security.paths import PROTECTED_ROOT
+    # file_search returns results from user dirs, not the protected folder.
+    # (We can't test a real search in this env, but we can verify the guard.)
+    from security.paths import assert_safe_file_op
+    try:
+        assert_safe_file_op(PROTECTED_ROOT + r"\anything", "read")
+        assert False, "should have raised"
+    except PermissionError:
+        pass
+    print("ok  file op rule #8 guard")
+
+
+def test_input_inject_valorant_blocked():
+    from tools.input_inject import _check_target
+    for bad in ["VALORANT", "Riot Client", "Vanguard Anti-Cheat"]:
+        try:
+            _check_target(bad)
+            assert False, f"should have blocked: {bad}"
+        except registry.ToolError:
+            pass
+    # Safe targets should pass the check.
+    _check_target("Notepad")
+    _check_target("Visual Studio Code")
+    print("ok  input_inject Valorant/Vanguard blocked, safe targets allowed")
+
+
+def test_inbox_dir_outside_project():
+    from tools.inbox import INBOX_DIR
+    from security.paths import is_protected_path
+    assert not is_protected_path(str(INBOX_DIR)), \
+        f"inbox dir {INBOX_DIR} is inside the protected folder!"
+    print("ok  inbox dir is outside the Jarvis project folder")
+
+
 if __name__ == "__main__":
     test_registry_gating()
     test_teach_when_say()
@@ -159,6 +206,10 @@ if __name__ == "__main__":
     test_seed_defaults()
     test_search_complexity_classifier()
     test_ai_search_gated_and_no_key()
+    test_phase4_tools_registered()
+    test_file_search_rule8()
+    test_input_inject_valorant_blocked()
+    test_inbox_dir_outside_project()
     try:
         test_survives_forget_independence()
     except Exception as e:

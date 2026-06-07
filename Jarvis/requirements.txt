@@ -41,3 +41,13 @@ winotify
 # Web search uses the stdlib (DuckDuckGo Instant Answer API) — no package needed.
 playwright
 obsws-python
+
+# Phase 4 (all optional, lazy imports — voice stack runs fine without them):
+# mss       : fast multi-monitor screenshot (fallback: Pillow's ImageGrab)
+# Pillow    : screenshot fallback + image utils
+# watchdog  : real-time inbox folder watching (fallback: on-demand polling)
+# pywinauto : background window-targeted input injection (4C)
+mss
+Pillow
+watchdog
+pywinauto

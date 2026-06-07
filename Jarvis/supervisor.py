@@ -36,6 +36,7 @@ from security.paths import (          # noqa: F401  (re-exported for callers)
     is_protected_path,
     check_command_safety,
     assert_safe_workdir,
+    assert_safe_file_op,
 )
 
 
@@ -72,6 +73,13 @@ def main() -> None:
     print(f"[tools] registered: {', '.join(tool_names)}")
     print(f"[routines] {len(routine_store.load())} loaded"
           + (f" (seeded defaults: {', '.join(seeded)})" if seeded else ""))
+
+    # --- start Phase 4B background services ---
+    from tools.file_index import start_background_refresh
+    from tools.inbox import start_inbox_watcher
+    start_background_refresh()
+    start_inbox_watcher()
+    print("[files] background index + inbox watcher started")
     print()
 
     # --- build voice pieces (isolated factories; GPU-aware) ---

@@ -47,6 +47,15 @@ def assert_safe_workdir(path: str) -> None:
         )
 
 
+def assert_safe_file_op(path: str, op: str = "access") -> None:
+    """Raise PermissionError if `path` is inside the protected project folder."""
+    if is_protected_path(path):
+        raise PermissionError(
+            f"Refused: {op} on {path!r} — inside the protected Jarvis project "
+            f"folder ({PROTECTED_ROOT}). Rule #8."
+        )
+
+
 def check_command_safety(cmd) -> None:
     """
     Scan a shell command for references to the protected path; raise PermissionError
