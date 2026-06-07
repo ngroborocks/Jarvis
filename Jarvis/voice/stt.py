@@ -36,11 +36,18 @@ def make_recorder(
     post_speech_silence: seconds of silence before STT decides you're done
         talking. Higher = more time to pause mid-thought without being cut off
         (bumped from RealtimeSTT's ~0.7s default). [FLAG — tune on hardware.]
-    """
-    fw_device, gpu_index = resolve_device(device)   # falls back to CPU if torch has no CUDA
 
-    # faster-whisper "small" is a sane speed/quality default for an 8GB+ card;
-    # drop to "base.en" if latency is bad, or bump to "medium" with headroom.
+    Device selection (see voice/gpu.py): controlled by JARVIS_STT_DEVICE in .env.
+      auto (default) -> GPU role map (all-GPU; fits alongside Ollama on a 12GB card)
+      cpu            -> force CPU. Use this if RealtimeSTT's faster-whisper child
+                        process crashes with BrokenPipeError (WinError 109) — on
+                        some Windows driver/CUDA combos the CUDA pipe to the child
+                        dies and takes the session down. CPU small is ~1-2s.
+    """
+    fw_device, gpu_index = resolve_device(device, env_override="JARVIS_STT_DEVICE")
+
+    # faster-whisper "small" is a sane speed/quality default.
+    # Drop to "base.en" if startup is slow; bump to "medium" if accuracy suffers.
     return AudioToTextRecorder(
         model=whisper_model,
         device=fw_device,

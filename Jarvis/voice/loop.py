@@ -249,7 +249,15 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
     on_done = _make_on_done(speak, recorder)
     while True:
         STOP.clear()
-        user_text = recorder.text()          # blocks until wake word + speech
+        try:
+            user_text = recorder.text()      # blocks until wake word + speech
+        except (BrokenPipeError, EOFError, OSError) as e:
+            # RealtimeSTT's transcription subprocess died (common on Windows when
+            # the child process loses its IPC pipe). Log and keep the outer loop
+            # alive — the next recorder.text() call will either reconnect or
+            # surface a clean error rather than taking down the whole session.
+            print(f"[loop] recorder pipe error (non-fatal): {e}")
+            continue
         if not user_text:
             continue
 

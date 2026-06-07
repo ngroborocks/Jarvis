@@ -168,6 +168,29 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
     (can be large).
   - Research agent uses web search + optional PDF ingestion if Neil drops a
     file into a watched folder.
+- **Phase 7 — VM Sandbox & Host Isolation.**
+
+  Move Jarvis's Python runtime into a Windows VM (Hyper-V or VMware) for full
+  host isolation:
+
+  - Ollama stays on the HOST machine (keeps GPU access). VM calls it over network
+    bridge via host IP:11434. No GPU passthrough required.
+  - Jarvis project files on host mounted into VM as a read-only network share.
+    Jarvis reads and works on them but cannot write directly to host.
+  - Write approval gate: proposed file changes stage in a VM-local temp folder.
+    Neil reviews and approves before a one-way sync script pushes them to the
+    real machine.
+  - Emergency stop: shutting the VM instantly kills all Jarvis processes — host
+    machine completely unaffected.
+  - UI overlay (Phase 5) remains on the HOST so Neil always sees it regardless of
+    VM state. VM pipes state JSON to host over network bridge.
+  - VM snapshot taken automatically before each major agent job — full rollback
+    available if something goes wrong.
+  - This supersedes the ACL lock scripts from Phase 4 as the primary safety layer.
+    ACL locks become secondary backup protection.
+  - Migration path: Phase 7 is a lift-and-shift of the existing Python environment
+    into the VM. No code changes to Jarvis itself — only the runtime location
+    changes. Ollama endpoint switches from localhost to host bridge IP.
 
 ## Conventions
 

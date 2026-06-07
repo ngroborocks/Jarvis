@@ -26,7 +26,7 @@ def make_speaker(device):
 
     from voice.gpu import resolve_device
 
-    dev_str, index = resolve_device(device)
+    dev_str, index = resolve_device(device, env_override="JARVIS_TTS_DEVICE")
     kok_device = dev_str if dev_str == "cpu" else f"cuda:{index}"
 
     # Newer Kokoro accepts device=; older builds infer it. Don't hard-fail the
