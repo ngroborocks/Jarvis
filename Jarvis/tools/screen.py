@@ -20,6 +20,7 @@ import base64
 import json
 import os
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -61,8 +62,10 @@ def _gemini_describe(image_path: Path) -> str:
         raise registry.ToolError("no GEMINI_API_KEY — can't describe the screen.")
     with open(image_path, "rb") as f:
         img_b64 = base64.b64encode(f.read()).decode()
+    # Auth via the x-goog-api-key header (current Gemini docs), NOT the legacy
+    # ?key= query param — required for the new "AQ." prefixed keys.
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-           f"{config.GEMINI_MODEL}:generateContent?key={config.GEMINI_API_KEY}")
+           f"{config.GEMINI_MODEL}:generateContent")
     payload = {
         "contents": [{
             "parts": [
@@ -73,13 +76,28 @@ def _gemini_describe(image_path: Path) -> str:
         }]
     }
     data_bytes = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data_bytes,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=data_bytes, headers={
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.GEMINI_API_KEY,
+    })
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         parts = data["candidates"][0]["content"]["parts"]
         return " ".join(p.get("text", "") for p in parts).strip()
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="ignore").lower()
+        except Exception:
+            pass
+        if e.code in (401, 403) or "suspend" in body or "api key not valid" in body:
+            hint = (" Your new AQ. key may not be activated yet — try an AIza key "
+                    "from aistudio.google.com/app/apikey."
+                    if config.GEMINI_API_KEY.startswith("AQ.") else "")
+            raise registry.ToolError(
+                f"Gemini rejected the API key (HTTP {e.code}).{hint}") from e
+        raise registry.ToolError(f"Gemini vision failed: {e}") from e
     except Exception as e:
         raise registry.ToolError(f"Gemini vision failed: {e}") from e
 

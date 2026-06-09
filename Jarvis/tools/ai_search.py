@@ -18,6 +18,7 @@ on hardware; model names are configurable in tools/config.py.]
 """
 
 import json
+import urllib.error
 import urllib.request
 
 from tools import config, registry
@@ -38,22 +39,47 @@ def _http_json(url: str, payload: dict, headers: dict) -> dict:
         return json.loads(resp.read().decode("utf-8", errors="ignore"))
 
 
+def _gemini_error(e: Exception) -> str:
+    """Turn a Gemini request failure into a clear spoken-friendly message,
+    flagging the common 'AQ.' key not-activated case."""
+    body = ""
+    code = None
+    if isinstance(e, urllib.error.HTTPError):
+        code = e.code
+        try:
+            body = e.read().decode("utf-8", errors="ignore")
+        except Exception:
+            body = ""
+    blob = f"{body} {e}".lower()
+    if code in (401, 403) or "suspend" in blob or "api key not valid" in blob or "permission" in blob:
+        prefix = "AQ." if config.GEMINI_API_KEY.startswith("AQ.") else ""
+        hint = (" Your new AQ. key may not be activated yet — try an AIza key "
+                "from aistudio.google.com/app/apikey." if prefix else
+                " Check the key at aistudio.google.com/app/apikey.")
+        return f"Gemini rejected the API key (HTTP {code or 'auth'})." + hint
+    return f"Gemini search failed: {e}"
+
+
 def _gemini(query: str) -> str:
     if not config.GEMINI_API_KEY:
         raise NoProviderKey("no GEMINI_API_KEY configured")
+    # Auth via the x-goog-api-key header (current Gemini docs), NOT the legacy
+    # ?key= query param. The new "AQ." prefixed keys generally only work through
+    # the header; AIza keys work either way, so the header is strictly safer.
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-           f"{config.GEMINI_MODEL}:generateContent?key={config.GEMINI_API_KEY}")
+           f"{config.GEMINI_MODEL}:generateContent")
+    headers = {"x-goog-api-key": config.GEMINI_API_KEY}
     payload = {
         "system_instruction": {"parts": [{"text": _SYS}]},
         "contents": [{"parts": [{"text": query}]}],
         "tools": [{"google_search": {}}],          # web grounding
     }
     try:
-        data = _http_json(url, payload, {})
+        data = _http_json(url, payload, headers)
         parts = data["candidates"][0]["content"]["parts"]
         return " ".join(p.get("text", "") for p in parts).strip()[:600]
     except Exception as e:
-        raise registry.ToolError(f"Gemini search failed: {e}") from e
+        raise registry.ToolError(_gemini_error(e)) from e
 
 
 def _grok(query: str) -> str:
