@@ -51,3 +51,9 @@ mss
 Pillow
 watchdog
 pywinauto
+
+# Phase 5 (UI overlay, optional — voice stack never imports it):
+# pygame : the full-screen cyan-on-black HUD with the animated particle sphere.
+#          Only the overlay process needs it; if it's missing, `python -m ui.overlay`
+#          prints a pip hint and exits without touching the voice stack.
+pygame

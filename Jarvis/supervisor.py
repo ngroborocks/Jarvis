@@ -17,6 +17,9 @@ Run:
     Then (separately) run killswitch.ahk in AutoHotkey v2 for hotkeys.
 """
 
+import os
+import subprocess
+import sys
 import threading
 
 import launcher
@@ -38,6 +41,26 @@ from security.paths import (          # noqa: F401  (re-exported for callers)
     assert_safe_workdir,
     assert_safe_file_op,
 )
+
+
+def _maybe_launch_overlay() -> "subprocess.Popen | None":
+    """
+    Optionally spawn the Phase 5 UI overlay as a SEPARATE process when
+    JARVIS_UI is on (env: JARVIS_UI=on|1|true). Decoupled on purpose — if the
+    overlay can't start or later crashes, the voice stack is unaffected (it only
+    talks to the overlay through the state file in ui/state_bus.py).
+    """
+    flag = os.getenv("JARVIS_UI", "off").strip().lower()
+    if flag not in ("on", "1", "true", "yes"):
+        return None
+    try:
+        proc = subprocess.Popen([sys.executable, "-m", "ui.overlay"],
+                                cwd=os.path.dirname(os.path.abspath(__file__)))
+        print("[ui] overlay launched (JARVIS_UI on). ESC/Q in the window closes it.")
+        return proc
+    except Exception as e:
+        print(f"[ui] overlay failed to launch (non-fatal): {e}")
+        return None
 
 
 def main() -> None:
@@ -81,6 +104,9 @@ def main() -> None:
     start_inbox_watcher()
     print("[files] background index + inbox watcher started")
     print()
+
+    # --- optional UI overlay (Phase 5; separate process, decoupled) ---
+    _maybe_launch_overlay()
 
     # --- build voice pieces (isolated factories; GPU-aware) ---
     speak = tts.make_speaker(roles["voice"])

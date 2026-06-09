@@ -277,6 +277,44 @@ pip install mss Pillow watchdog pywinauto
 
 ---
 
+## Phase 5 — UI overlay (cyan-on-black JARVIS HUD)
+
+A full-screen, borderless, always-on-top overlay that visualizes Jarvis's state.
+It runs as a **separate process** and reads a small JSON state file the voice loop
+writes on every state change (`ui/state_bus.py`), so a UI crash can never affect
+the always-on voice stack — and Phase 7 can reuse the same contract over a bridge.
+
+- **Center:** animated cyan particle sphere (`ui/particles.py`) — slow drift when
+  idle, faster pulse when listening, jittery spin when processing, reactive when
+  speaking.
+- **Bottom:** `JARVIS` wordmark with neon-cyan glow.
+- **Above the logo:** last *You:* line and *Jarvis:* reply, fading in.
+- **Top-right:** status badge — `ALWAYS LISTENING` / `LISTENING` / `PROCESSING` / `SPEAKING`.
+- **Top-left:** green terminal HUD — GPU temp, VRAM, model, phase, state
+  (`ui/sysstats.py`; shows `n/a` if `nvidia-smi` isn't available).
+
+Install the one dependency:
+```powershell
+pip install pygame
+```
+
+### Running Phase 5
+Auto-launch with the assistant by setting `JARVIS_UI=on` in `.env`, then:
+```powershell
+python jarvis_phase0.py
+```
+Or run the overlay standalone (useful for tuning) while the assistant runs
+elsewhere:
+```powershell
+python -m ui.overlay
+```
+`ESC` or `Q` closes the overlay (the voice stack keeps running). Tunables in
+`.env`: `JARVIS_UI_FPS`, `JARVIS_UI_PARTICLES`, `JARVIS_UI_MONITOR`. If `pygame`
+isn't installed, the overlay prints a pip hint and exits — the voice stack, which
+never imports it, is unaffected.
+
+---
+
 ### Phase 0 — Flagged for hardware testing
 
 The fast-moving voice libraries are isolated behind single factory functions and

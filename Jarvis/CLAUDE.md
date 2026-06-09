@@ -15,6 +15,12 @@ can drive apps that have no API, learn routines, and be killed instantly.
 
 - **Heavy agent jobs:** HYBRID. Local model is the always-on brain; dispatch big coding tasks
   to Claude Code / Claude Agent SDK headless.
+- **Agent model:** ALL Claude agent dispatches use **Opus**, not Sonnet. Dispatched jobs are
+  rare, high-stakes coding/agent tasks where quality matters more than per-token cost, so they
+  always run on the most capable model. (Set `CLAUDE_MODEL` to an Opus id in `.env`.)
+- **AI search keys (two, different purposes):**
+  - `GEMINI_API_KEY` — lighter, faster research queries and screen-describe (vision).
+  - `GROK_API_KEY` — deep research mode (Phase 6), where thoroughness beats speed.
 - **Local model:** start with `llama3.1:8b` via Ollama. (Easy to swap later.)
 - **Persona:** concise, dry, helpful — "Jarvis." Addresses Neil as "sir" (occasionally "Neil" for emphasis). No markdown/lists/emojis in spoken replies.
 - **OS:** Windows (kill switches via AutoHotkey v2).
@@ -88,7 +94,10 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
 - **Phase 2 — Claude dispatch.** Headless coding-job dispatch + notify-on-done + budget cap.
   API key from `.env`.
 - **Phase 3 — Tools & routines.** Playwright + OBS + gated web search + routine engine +
-  the "livestream Valorant" chain.
+  the "livestream Valorant" chain. Smart search routing: simple queries → DuckDuckGo (free);
+  complex/recency queries → a web-grounded AI. Phase 3 uses **`GEMINI_API_KEY`** here — the
+  lighter, faster option for quick research and screen-describe (vision). (Deep research is
+  Phase 6's job and uses `GROK_API_KEY` — see below.)
 - **Phase 4 — Screen, file access & local system control.**
 
   Screen:
@@ -154,6 +163,9 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
   - Runs a background research agent: web searches, reads articles, follows
     references, summarizes and chunks information into a local vector store
     (e.g. ChromaDB or FAISS) stored in `memory/topics/<topic_name>/`.
+  - Deep research uses **`GROK_API_KEY`** (xAI) as the primary web-grounded engine
+    here — thoroughness matters more than speed for a multi-hour learning run, so
+    this phase favors Grok's deep research over Phase 3's lighter Gemini path.
   - Progress is tracked as a percentage and written to the state JSON so the
     UI HUD panel can show a live progress bar (matching the reference UI image).
   - Neil can ask questions about the topic at any time during or after learning —
@@ -191,6 +203,39 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
   - Migration path: Phase 7 is a lift-and-shift of the existing Python environment
     into the VM. No code changes to Jarvis itself — only the runtime location
     changes. Ollama endpoint switches from localhost to host bridge IP.
+
+## Optional Integrations (planned add-ons)
+
+All optional. Each is isolated behind a tool (like the existing tools layer) and
+imported lazily, so a missing package or key never affects the always-on voice
+stack — the tool just reports it's unavailable. Keys live in `.env` (rule #3).
+Each integration attaches to the phase whose layer it belongs to.
+
+### Phase 3 add-ons (tools layer)
+- **Discord bot** (`discord.py`) — send messages, read notifications, join/leave
+  voice channels by voice. Requires `DISCORD_BOT_TOKEN` from
+  https://discord.com/developers.
+- **Spotify control** (`spotipy`) — play / pause / skip / search by voice.
+  Requires `SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET` from
+  https://developer.spotify.com.
+- **Steam Web API** — launch games, check playtime, search the library. Requires
+  `STEAM_API_KEY` from https://steamcommunity.com/dev/apikey (free).
+- **Minecraft RCON** — send server commands by voice. Requires
+  `MINECRAFT_RCON_PASSWORD` + `MINECRAFT_RCON_PORT` (no external account).
+
+### Phase 4 add-ons (file / system layer)
+- **Google Calendar API** — read / create events by voice. Requires
+  `GOOGLE_CALENDAR_CREDENTIALS` (OAuth client JSON from
+  https://console.cloud.google.com) (free).
+- **Gmail API** — read and send email by voice. Uses the SAME Google OAuth
+  credentials as Calendar.
+- **Notion API** — read / write notes and databases by voice. Requires
+  `NOTION_TOKEN` from https://notion.so/my-integrations (free).
+
+### Browser control — already covered (no extra key)
+Chrome and Opera GX browser control is handled by **Playwright** (Phase 3) — no
+separate API key or per-browser integration is needed. Playwright drives a
+Chromium-based browser directly, which covers both.
 
 ## Conventions
 

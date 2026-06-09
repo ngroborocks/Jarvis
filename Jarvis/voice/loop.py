@@ -29,6 +29,7 @@ from agents import dispatch as agent_dispatch
 from agents import notify
 from routines import engine as routines
 from tools import registry
+from ui import state_bus
 
 # Explicit web-search triggers (rule #6: gated; only these phrases open the gate).
 _WEBSEARCH_PREFIXES = (
@@ -228,6 +229,7 @@ def _dispatch_prompt(text: str) -> str:
 def _say(speak, recorder, text: str) -> None:
     """Speak with the mic muted (rule #5), serialized against other speech."""
     with _speak_lock:
+        state_bus.publish(state_bus.SPEAKING, jarvis_text=text)
         recorder.set_microphone(False)
         try:
             speak(text)
@@ -247,8 +249,12 @@ def _make_on_done(speak, recorder):
 def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
     print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
     on_done = _make_on_done(speak, recorder)
+    # model/phase left empty here so the voice process never shells out for stats;
+    # the overlay fills them from ui/sysstats.py (its own process).
+    state_bus.publish(state_bus.IDLE)
     while True:
         STOP.clear()
+        state_bus.publish(state_bus.LISTENING)
         try:
             user_text = recorder.text()      # blocks until wake word + speech
         except (BrokenPipeError, EOFError, OSError) as e:
@@ -265,6 +271,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
         # the follow-up window times out (user_text = None) or STOP fires.
         while user_text and not STOP.is_set():
             print(f"You: {user_text}")
+            # Show the captured utterance and switch the orb to "processing".
+            state_bus.publish(state_bus.THINKING, user_text=user_text, jarvis_text="")
 
             # --- special commands (no LLM call — rule #1) ---
             # Order: dispatch + reload (explicit), then routines (deterministic,
@@ -318,4 +326,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 break
 
             # Follow-up window: stay hot for FOLLOW_UP_TIMEOUT seconds.
+            state_bus.publish(state_bus.LISTENING)
             user_text = listen_for_followup(recorder, FOLLOW_UP_TIMEOUT)
+
+        # Inner loop ended (timeout or STOP): back to idle until the next wake word.
+        state_bus.publish(state_bus.IDLE)
