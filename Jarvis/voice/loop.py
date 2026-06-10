@@ -21,6 +21,7 @@ announces the result later via the on_done callback (speak + desktop/phone notif
 """
 
 import threading
+import time
 
 from state import STOP
 from brain import llm
@@ -83,6 +84,13 @@ FOLLOW_UP_TIMEOUT = 10.0
 # Phrases that trigger a journal reload (case-insensitive substring match).
 _RELOAD_TRIGGERS = ("reload from journal", "reload journal", "reload the journal")
 
+# Time/date questions answered deterministically from the system clock — never the
+# LLM (it has no real clock and would hallucinate). Substring match, case-insensitive.
+_TIME_TRIGGERS = ("what time", "what's the time", "whats the time", "the time is it",
+                  "current time", "tell me the time", "got the time")
+_DATE_TRIGGERS = ("what day", "what's the date", "whats the date", "what is the date",
+                  "today's date", "todays date", "what's today", "whats today")
+
 # Phrases that route a turn to Claude Code headless dispatch (Phase 2).
 # Only the ADDRESS form counts (utterance starts with one of these): a bare
 # "claude" substring match fired a paid headless job on any sentence that merely
@@ -98,6 +106,25 @@ _speak_lock = threading.Lock()
 def _is_reload(text: str) -> bool:
     t = text.lower()
     return any(trigger in t for trigger in _RELOAD_TRIGGERS)
+
+
+def _datetime_reply(text: str) -> str | None:
+    """Answer a time/date question from the real system clock, or None if it isn't
+    one. Deterministic — no LLM (rule #1 spirit: don't let the model invent facts
+    it can't know)."""
+    t = text.lower()
+    is_time = any(k in t for k in _TIME_TRIGGERS)
+    is_date = any(k in t for k in _DATE_TRIGGERS)
+    if not (is_time or is_date):
+        return None
+    now = time.localtime()
+    clock = time.strftime("%I:%M %p", now).lstrip("0")        # e.g. "5:56 PM"
+    day = time.strftime("%A, %B ", now) + str(int(time.strftime("%d", now)))  # "Monday, June 9"
+    if is_time and is_date:
+        return f"It's {clock} on {day}, sir."
+    if is_time:
+        return f"It's {clock}, sir."
+    return f"It's {day}, sir."
 
 
 def _is_dispatch(text: str) -> bool:
@@ -246,15 +273,46 @@ def _make_on_done(speak, recorder):
     return on_done
 
 
+def _start_mic_publisher(recorder) -> None:
+    """
+    Background daemon: while LISTENING, sample the real mic level and publish it
+    for the HUD (SIGNAL gauge / sphere pulse / radar). Best-effort and isolated —
+    if no live level source is available it simply publishes nothing. Never
+    touches the voice pipeline.
+    """
+    try:
+        from voice.audio_level import MicLevelMonitor
+        monitor = MicLevelMonitor(recorder)
+        monitor.start()
+        if not monitor.available():
+            return                              # cosmetic fallback; nothing to do
+
+        def _pump():
+            while True:
+                try:
+                    if state_bus.current_state() == state_bus.LISTENING:
+                        lvl = monitor.level()
+                        if lvl is not None:
+                            state_bus.set_mic_level(lvl)
+                except Exception:
+                    pass
+                time.sleep(0.05)
+
+        threading.Thread(target=_pump, daemon=True, name="mic-level").start()
+    except Exception as e:
+        print(f"[loop] mic-level publisher disabled (non-fatal): {e}")
+
+
 def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
     print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
     on_done = _make_on_done(speak, recorder)
     # model/phase left empty here so the voice process never shells out for stats;
     # the overlay fills them from ui/sysstats.py (its own process).
     state_bus.publish(state_bus.IDLE)
+    _start_mic_publisher(recorder)
     while True:
         STOP.clear()
-        state_bus.publish(state_bus.LISTENING)
+        state_bus.publish(state_bus.LISTENING, mic_level=0.0)
         try:
             user_text = recorder.text()      # blocks until wake word + speech
         except (BrokenPipeError, EOFError, OSError) as e:
@@ -266,6 +324,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             continue
         if not user_text:
             continue
+        state_bus.event(f"wake + transcribed: {user_text[:40]}")
 
         # Inner loop: one turn + follow-up chain (no wake word needed). Exits when
         # the follow-up window times out (user_text = None) or STOP fires.
@@ -287,13 +346,19 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             is_index_refresh = any(t in t_low for t in _INDEX_REFRESH_TRIGGERS)
             is_screen_capture = any(t_low.startswith(t) for t in _SCREEN_CAPTURE_PREFIXES)
             is_screen_describe = any(t_low.startswith(t) for t in _SCREEN_DESCRIBE_PREFIXES)
+            datetime_reply = _datetime_reply(user_text)
             is_special = (_is_dispatch(user_text) or _is_reload(user_text)
                           or ai_req is not None or search_query is not None
                           or file_req is not None or handoff_project is not None
                           or is_inbox or is_index_refresh
-                          or is_screen_capture or is_screen_describe)
+                          or is_screen_capture or is_screen_describe
+                          or datetime_reply is not None)
             routine_reply = None if is_special else routines.handle(user_text)
-            if _is_dispatch(user_text):
+            if datetime_reply is not None:
+                reply = datetime_reply
+            elif _is_dispatch(user_text):
+                state_bus.event("dispatch: Claude job")
+                state_bus.publish(objective={"label": "DISPATCH ACTIVE", "pct": 50})
                 reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
             elif _is_reload(user_text):
                 reply = llm.reload_journal()
@@ -320,6 +385,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
 
             print(f"Jarvis: {reply}")
             if reply:
+                state_bus.event(f"reply: {reply[:40]}")
                 _say(speak, recorder, reply)
 
             if STOP.is_set():
@@ -330,4 +396,5 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             user_text = listen_for_followup(recorder, FOLLOW_UP_TIMEOUT)
 
         # Inner loop ended (timeout or STOP): back to idle until the next wake word.
-        state_bus.publish(state_bus.IDLE)
+        state_bus.publish(state_bus.IDLE, mic_level=0.0,
+                          objective={"label": "STANDBY", "pct": 100})

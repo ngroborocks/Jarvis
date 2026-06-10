@@ -22,6 +22,9 @@ can drive apps that have no API, learn routines, and be killed instantly.
   - `GEMINI_API_KEY` — lighter, faster research queries and screen-describe (vision).
   - `GROK_API_KEY` — deep research mode (Phase 6), where thoroughness beats speed.
 - **Local model:** start with `llama3.1:8b` via Ollama. (Easy to swap later.)
+- **Brain routing:** the local model is NOT the only decision-maker. A router
+  classifies each utterance and sends simple turns to the fast local lane and
+  complex/ambiguous/multi-tool turns to Claude. See the **Brain Routing** section.
 - **Persona:** concise, dry, helpful — "Jarvis." Addresses Neil as "sir" (occasionally "Neil" for emphasis). No markdown/lists/emojis in spoken replies.
 - **OS:** Windows (kill switches via AutoHotkey v2).
 - **Language:** Python 3.11+.
@@ -30,6 +33,34 @@ can drive apps that have no API, learn routines, and be killed instantly.
 
 Everything runs under one **Supervisor** process that owns all children and holds the kill
 paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent dispatch.
+
+## Brain Routing — tiered intelligence
+
+The local model (`llama3.1:8b`) is fast but limited. It must NOT be the only
+decision-maker for understanding intent and choosing tools. Use a router that
+classifies each user utterance and sends it to the right brain:
+
+- **FAST LANE (local `llama3.1:8b`):** simple chat, acknowledgements, quick factual
+  replies, reading back data. Instant, free, private.
+- **SMART LANE (Claude, via the existing dispatch/API path):** anything requiring
+  real reasoning, multi-step tool planning, ambiguous intent ("sort out that thing
+  from earlier"), or chaining several actions. Claude decides WHAT to do and which
+  tools to call; the result is spoken back in Jarvis's voice.
+- **The router** is a lightweight intent classifier: a fast local-model call ("is
+  this simple chat or a complex task?") or rule+keyword based, escalating to the
+  smart lane when confidence is low or tools are clearly needed.
+- **Goal:** Neil speaks naturally and casually; Jarvis figures out intent and
+  executes WITHOUT needing exact command phrasing. Natural language in, correct
+  action out.
+- **Cost control:** the smart lane uses the Claude budget cap already in place.
+  Simple turns stay local and free; only genuinely complex requests spend API
+  tokens.
+- **Privacy:** smart-lane requests send that utterance to Claude's API (cloud); the
+  fast lane stays fully local. A setting lets Neil force fully-local mode (no smart
+  lane) when desired.
+- **Optional middle lane:** allow a larger LOCAL reasoning model (e.g. a 14B–32B
+  model via Ollama) for users who want more local intelligence without going to
+  the cloud — selectable in `.env`.
 
 ## HARD RULES (do not violate)
 
@@ -155,6 +186,13 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
     no window chrome or borders.
   - The UI reads state from a small JSON file or named pipe that the Python voice
     loop writes to on each state change (listening / thinking / speaking / idle).
+  - **Optional view modes (toggle).** The default is the system-vitals dashboard
+    above. An optional **alternate view** swaps the panel set for other modules in
+    the same cyan-on-black HUD style — e.g. a **Business view** (downloads, revenue,
+    ROAS, views, ticket counts, PR status) fed by the Phase 7 co-pilot data. Toggle
+    by voice ("Jarvis, show business view" / "show system view") or a hotkey. Any
+    module with no connected data source simply shows "n/a" and is hidden; the
+    default vitals dashboard is always available regardless of what's connected.
 - **Phase 6 — Deep Learning Mode ("Jarvis, learn X").**
   When triggered with a phrase like "Jarvis, learn everything about X" or
   "Jarvis, study X":
@@ -180,7 +218,65 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
     (can be large).
   - Research agent uses web search + optional PDF ingestion if Neil drops a
     file into a watched folder.
-- **Phase 7 — VM Sandbox & Host Isolation.**
+  - **Proactive briefings.** Jarvis is not purely reactive: it can deliver
+    scheduled spoken summaries (e.g. a morning briefing) in addition to answering
+    on request — a learned topic's progress, or (with Phase 7 connected) a daily
+    cross-source digest. Schedules live in config; STOP/FORGET semantics above
+    still apply. (Memory note: design Jarvis to volunteer timely summaries, not
+    only respond when asked.)
+- **Phase 7 — Desktop Co-Pilot Mode (optional).**
+
+  A proactive layer that lets Jarvis manage Neil's entire desktop and digital
+  life — files, email, calendar, Discord, Spotify, games, system tasks, AND
+  business metrics where those APIs are connected — then report conversationally
+  in Jarvis's voice. Business metrics are ONE optional capability among many, not
+  the point. All sources are read-only by default; any action that sends, spends,
+  refunds, publishes, or merges requires explicit Neil confirmation first (reuse
+  the Phase 4 confirm-gate pattern). Every integration is optional: a missing key
+  just removes that section from the briefing — it never breaks the rest.
+
+  Capabilities (each optional, degrade independently):
+  - **Files & system:** organize/find files, run routine desktop/system tasks
+    (reusing Phase 4 file access + Phase 3 tools), all under the confirm-gate for
+    anything destructive.
+  - **Email & calendar:** read/summarize inbox, draft replies, read/create events
+    (reuses the Phase 4 Gmail + Google Calendar integrations). Sending always
+    needs confirmation.
+  - **Comms & media:** Discord, Spotify, and other Phase 3 add-ons surfaced in the
+    briefing and controllable by voice.
+  - **Games:** Steam library/playtime, launch games (Phase 3 add-ons).
+  - **App metrics (business):** downloads + revenue from app store / analytics APIs
+    over a chosen window (e.g. last 7 days). Requires per-source keys (APPSTORE_*,
+    GA_*), all optional.
+  - **Ad performance (business):** spend, ROAS, per-creative performance from an ad
+    platform (e.g. Meta Ads); identify best/worst creative. Requires
+    META_ADS_TOKEN (optional).
+  - **Organic content (business):** reach/views per post; surface best-performing
+    hooks and suggest what to shift toward. Requires the relevant social API key
+    (optional).
+  - **Customer support (business):** read inbox, summarize tickets, draft replies.
+    Auto-resolve only simple/templated cases; everything else queued for Neil's
+    approval. Refunds ALWAYS require confirmation. Reuses Phase 4 Gmail.
+  - **Dev-agent routing:** when a bug report arrives, hand it to the Claude Code
+    dispatch pipeline (Phase 2) as a "developer agent" — it isolates the issue,
+    drafts a fix, opens a PR, and reports the PR link back. Neil reviews before
+    merge. NEVER auto-merges.
+  - **Proactive daily briefing:** on a schedule (or on "Jarvis, how's everything"
+    / "how's our app doing"), Jarvis delivers a spoken summary spanning EVERYTHING
+    connected — desktop, comms, calendar, and business metrics — ending with a
+    prioritized recommendation list.
+  - **Recommendation engine:** suggest the day's top actions across all connected
+    sources (e.g. "reply to the refund request, shift budget to the winning
+    creative, you have a 3pm call").
+
+  Hard rules for Phase 7:
+  - Read-only by default. Send / spend / refund / publish / merge each need an
+    explicit per-action confirmation.
+  - The self-modification rule (#8) still applies — the dev-agent can never touch
+    the Jarvis project folder.
+  - All API keys optional; a missing key = that source shows "n/a" and the briefing
+    skips it, never crashes.
+- **Phase 8 — VM Sandbox & Host Isolation (final phase).**
 
   Move Jarvis's Python runtime into a Windows VM (Hyper-V or VMware) for full
   host isolation:
@@ -200,7 +296,7 @@ paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent
     available if something goes wrong.
   - This supersedes the ACL lock scripts from Phase 4 as the primary safety layer.
     ACL locks become secondary backup protection.
-  - Migration path: Phase 7 is a lift-and-shift of the existing Python environment
+  - Migration path: Phase 8 is a lift-and-shift of the existing Python environment
     into the VM. No code changes to Jarvis itself — only the runtime location
     changes. Ollama endpoint switches from localhost to host bridge IP.
 

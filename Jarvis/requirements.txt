@@ -21,6 +21,10 @@ sounddevice
 numpy
 kokoro>=0.9.4
 soundfile
+# Pin transformers to the 4.x line: Kokoro pulls transformers but doesn't cap it,
+# and transformers 5.x references torch.float8_e8m0fnu (needs torch >= 2.7), which
+# crashes Kokoro's AlbertModel import on torch 2.6. 4.x is what Kokoro targets.
+transformers>=4.48,<5
 
 # In-process global hotkeys for the kill switches (F9/F10/F11) — replaces the
 # AHK->tempfile chain so a keypress fires the kill action directly.
@@ -52,8 +56,11 @@ Pillow
 watchdog
 pywinauto
 
-# Phase 5 (UI overlay, optional — voice stack never imports it):
-# pygame : the full-screen cyan-on-black HUD with the animated particle sphere.
+# Phase 5 (UI overlay, optional — voice stack never imports pygame):
+# pygame : the full-screen cyan-on-black HUD (particle sphere + instrument panels).
 #          Only the overlay process needs it; if it's missing, `python -m ui.overlay`
 #          prints a pip hint and exits without touching the voice stack.
+# psutil : real CPU% / RAM% for the SYSTEM VITALS gauges. If absent, those gauges
+#          show "n/a" — nothing crashes.
 pygame
+psutil

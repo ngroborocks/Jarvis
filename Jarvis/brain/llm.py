@@ -28,12 +28,33 @@ messages: list[dict[str, str]] = [{"role": "system", "content": PERSONA}]
 _mem_lock = threading.Lock()
 
 
+def _publish_stats(resp: dict) -> None:
+    """Publish REAL throughput + latency from the Ollama response to the HUD.
+
+    Ollama returns eval_count (tokens generated) and eval_duration / total_duration
+    in nanoseconds. tokens/sec = eval_count / eval_duration(s). Best-effort: any
+    failure (missing fields, no UI) is swallowed — telemetry never affects a turn.
+    """
+    try:
+        from ui import state_bus
+        eval_count = resp.get("eval_count") or 0
+        eval_ns = resp.get("eval_duration") or 0
+        total_ns = resp.get("total_duration") or 0
+        tps = (eval_count / (eval_ns / 1e9)) if eval_ns else 0.0
+        state_bus.publish(tokens_per_sec=round(tps, 1),
+                          latency_ms=int(total_ns / 1e6) if total_ns else 0)
+    except Exception:
+        pass
+
+
 def think(user_text: str) -> str:
     """Send working memory to the local model, return the reply, journal it."""
     with _mem_lock:
         messages.append({"role": "user", "content": user_text})
         snapshot = list(messages)
-    reply = ollama.chat(model=MODEL, messages=snapshot)["message"]["content"]
+    resp = ollama.chat(model=MODEL, messages=snapshot)
+    reply = resp["message"]["content"]
+    _publish_stats(resp)
     with _mem_lock:
         # If a FORGET landed mid-call, messages was wiped — don't resurrect the
         # exchange into working memory; only journal it below.

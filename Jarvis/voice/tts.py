@@ -38,12 +38,26 @@ def make_speaker(device):
 
     voice = "bm_george"                       # British male — try bm_lewis too
 
+    def _publish_level(level: float) -> None:
+        # Real TTS amplitude -> HUD sphere/SIGNAL during speaking. Best-effort.
+        try:
+            from ui import state_bus
+            state_bus.set_mic_level(max(0.0, min(1.0, level)))
+        except Exception:
+            pass
+
     def speak(text: str) -> None:
         for _, _, audio in pipe(text, voice=voice):
             if STOP.is_set():
                 sd.stop()
+                _publish_level(0.0)
                 return
-            arr = np.asarray(audio)
+            arr = np.asarray(audio, dtype="float32")
+            # real per-segment amplitude (RMS) for the HUD speaking pulse
+            try:
+                _publish_level(float(np.sqrt(np.mean(np.square(arr)))) * 4.0)
+            except Exception:
+                pass
             sd.play(arr, 24000)
             # sd.get_stream() is only valid inside a callback — not usable here.
             # Poll STOP every 50 ms using the known segment duration instead.
@@ -51,8 +65,10 @@ def make_speaker(device):
             while time.monotonic() < deadline:
                 if STOP.is_set():
                     sd.stop()
+                    _publish_level(0.0)
                     return
                 time.sleep(0.05)
+        _publish_level(0.0)                       # drop the envelope when done
 
     return speak
 

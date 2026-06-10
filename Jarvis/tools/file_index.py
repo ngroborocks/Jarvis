@@ -35,20 +35,34 @@ _INDEX_ROOTS = [
 _lock = threading.Lock()
 _index: dict[str, list[str]] = {}   # lowercase name -> [path, ...]
 
+# Directories we never index: huge, churny, and full of very long nested paths
+# that exceed Windows MAX_PATH and vanish mid-walk (the crash this guards against).
+_SKIP_DIRS = {
+    "node_modules", ".git", "__pycache__", ".venv", "venv", "env",
+    ".gradle", "build", "dist", ".next", "target", ".cache", ".transforms",
+    "site-packages", ".idea", ".vs", "obj", "bin",
+}
+
 
 def _build() -> dict[str, list[str]]:
-    """Walk roots and build name->paths map (skips the protected Jarvis folder)."""
+    """Walk roots and build name->paths map. Skips the protected Jarvis folder,
+    prunes noisy build dirs, and ignores per-path errors so a single unreadable or
+    too-long path can never crash the indexer thread."""
     idx: dict[str, list[str]] = {}
     for root in _INDEX_ROOTS:
         if not root.exists():
             continue
-        for p in root.rglob("*"):
-            if not p.is_file():
-                continue
-            if is_protected_path(str(p)):
-                continue
-            key = p.name.lower()
-            idx.setdefault(key, []).append(str(p))
+        # os.walk with onerror swallowed; prune _SKIP_DIRS and protected dirs in
+        # place so we never descend into them.
+        for dirpath, dirnames, filenames in os.walk(str(root), onerror=lambda e: None):
+            dirnames[:] = [d for d in dirnames
+                           if d.lower() not in _SKIP_DIRS
+                           and not is_protected_path(os.path.join(dirpath, d))]
+            for name in filenames:
+                full = os.path.join(dirpath, name)
+                if is_protected_path(full):
+                    continue
+                idx.setdefault(name.lower(), []).append(full)
     return idx
 
 
@@ -76,10 +90,13 @@ def _refresh_loop() -> None:
         with _lock:
             _index = loaded
     while True:
-        idx = _build()
-        _save(idx)
-        with _lock:
-            _index = idx
+        try:
+            idx = _build()
+            _save(idx)
+            with _lock:
+                _index = idx
+        except Exception as e:                  # never let the indexer thread die
+            print(f"[file-index] rebuild skipped (non-fatal): {e}")
         time.sleep(_REFRESH_INTERVAL)
 
 

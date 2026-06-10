@@ -277,41 +277,57 @@ pip install mss Pillow watchdog pywinauto
 
 ---
 
-## Phase 5 — UI overlay (cyan-on-black JARVIS HUD)
+## Phase 5 — JARVIS HUD (full instrument dashboard)
 
-A full-screen, borderless, always-on-top overlay that visualizes Jarvis's state.
-It runs as a **separate process** and reads a small JSON state file the voice loop
-writes on every state change (`ui/state_bus.py`), so a UI crash can never affect
-the always-on voice stack — and Phase 7 can reuse the same contract over a bridge.
+A full-screen, borderless, always-on-top cyan-on-black operations console. It
+runs as a **separate process** and reads a JSON state file the voice loop writes
+on every state change (`ui/state_bus.py`), so a UI crash can never affect the
+always-on voice stack — and Phase 7 can reuse the same contract over a bridge.
+The voice loop only *writes* tiny state updates; it never imports pygame.
 
-- **Center:** animated cyan particle sphere (`ui/particles.py`) — slow drift when
-  idle, faster pulse when listening, jittery spin when processing, reactive when
-  speaking.
-- **Bottom:** `JARVIS` wordmark with neon-cyan glow.
-- **Above the logo:** last *You:* line and *Jarvis:* reply, fading in.
-- **Top-right:** status badge — `ALWAYS LISTENING` / `LISTENING` / `PROCESSING` / `SPEAKING`.
-- **Top-left:** green terminal HUD — GPU temp, VRAM, model, phase, state
-  (`ui/sysstats.py`; shows `n/a` if `nvidia-smi` isn't available).
+**Layout** (all panels in `ui/panels.py`, the sphere in `ui/particles.py`):
+- **Top bar:** J.A.R.V.I.S title; ONLINE/SECURE/ENCRYPTED/AUTO-LOG chips (ONLINE
+  reflects real voice-loop liveness — state file fresh < 3s); live clock + date,
+  location (`JARVIS_LOCATION`), and session uptime.
+- **Center:** particle sphere with rotating ring outlines. Calm when idle, pulses
+  with the **real mic level** when listening, turbulent when thinking, pulses with
+  the **real TTS amplitude** when speaking; spin scales with **real tokens/sec**.
+- **Left — SYSTEM VITALS:** animated gauges with live values — NEURAL CORE (CPU%),
+  MEMORY (RAM% + VRAM), LATENCY (last turn ms), SIGNAL (mic level), THERMAL (GPU
+  °C), THROUGHPUT (tokens/sec). Real sources via `ui/sysstats.py` (psutil +
+  nvidia-smi); missing sources show `n/a`.
+- **Left lower — TELEMETRY:** scrolling, timestamped feed of real pipeline events
+  (wake, transcription, dispatch, replies).
+- **Bottom-right:** radar sweep with blips on real voice activity, plus a live
+  audio waveform.
+- **Bottom center:** PRIMARY OBJECTIVE bar (DISPATCH ACTIVE during a job, else
+  STANDBY) and the fading conversation display (last You / Jarvis lines).
+- **Whole screen:** grid ticks + corner brackets framing.
 
-Install the one dependency:
+**Real data sources:** CPU/RAM (`psutil`), GPU temp/VRAM (`nvidia-smi`), tokens/sec
+& latency (Ollama `eval_count`/`eval_duration`/`total_duration`, captured in
+`brain/llm.py`), mic level (`voice/audio_level.py`, isolated), TTS amplitude
+(`voice/tts.py`), telemetry events + clock (real).
+
+Install the two deps:
 ```powershell
-pip install pygame
+pip install pygame psutil
 ```
 
 ### Running Phase 5
-Auto-launch with the assistant by setting `JARVIS_UI=on` in `.env`, then:
+Set `JARVIS_UI=on` in `.env`, then:
 ```powershell
 python jarvis_phase0.py
 ```
-Or run the overlay standalone (useful for tuning) while the assistant runs
-elsewhere:
+Or run the HUD standalone (useful for tuning) while the assistant runs elsewhere:
 ```powershell
 python -m ui.overlay
 ```
-`ESC` or `Q` closes the overlay (the voice stack keeps running). Tunables in
-`.env`: `JARVIS_UI_FPS`, `JARVIS_UI_PARTICLES`, `JARVIS_UI_MONITOR`. If `pygame`
-isn't installed, the overlay prints a pip hint and exits — the voice stack, which
-never imports it, is unaffected.
+`ESC`/`Q` closes the overlay (the voice stack keeps running). Tunables in `.env`:
+`JARVIS_UI_FPS`, `JARVIS_UI_PARTICLES`, `JARVIS_UI_MONITOR`, `JARVIS_LOCATION`. If
+`pygame` isn't installed the overlay prints a pip hint and exits; if the state
+file goes stale the HUD shows `LINK LOST`. The voice stack never imports pygame,
+so none of this can affect it.
 
 ---
 

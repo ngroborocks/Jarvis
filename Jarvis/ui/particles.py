@@ -1,40 +1,46 @@
 """
-The cyan particle sphere — the centerpiece of the overlay.
+The particle sphere — centerpiece of the HUD.
 
-N points are fixed on a unit sphere (even Fibonacci distribution), rotated each
-frame, projected to 2D, and drawn as glowing cyan dots. The sphere's radius
-"breathes" and its rotation speed changes with Jarvis's state:
+~N points on a unit sphere (even Fibonacci distribution), continuously rotated,
+projected to 2D. Behaviour is driven by the live state PLUS two real continuous
+signals from the state file: mic_level (0..1) and tokens_per_sec.
 
-  idle       slow drift, gentle breathe
-  listening  faster spin, quicker/larger pulse (it's paying attention)
-  thinking   fast jittery spin (working)
-  speaking   pulse reacts in time, brightest
+  idle       tight & calm, slow drift, gentle breathe.
+  listening  pulse/expand with REAL mic_level (louder = bigger).
+  thinking   turbulent/spiky — per-point jitter/noise; faster spin.
+  speaking   pulse with REAL TTS amplitude (also arrives as mic_level).
 
-Pure math + pygame draws; no numpy required (keeps the overlay's dependency to
-just pygame). ~600 points renders comfortably at 60fps.
+Rotation speed also scales with real tokens_per_sec during thinking/speaking, so
+a fast answer visibly spins faster. State parameters are eased (~0.3s) so the
+sphere never snaps between states.
+
+Concentric rotating ring outlines + a faint radial grid sit behind it.
+Imported only by the overlay process, so pygame at module top is fine.
 """
 
 import math
+import random
+
+import pygame
 
 from ui import state_bus
+from ui import theme
 
-# State -> (rotation speed rad/s, breathe speed, breathe amplitude, brightness 0-1)
-_TUNE = {
-    state_bus.IDLE:      (0.25, 1.2, 0.04, 0.55),
-    state_bus.LISTENING: (0.60, 3.0, 0.10, 0.85),
-    state_bus.THINKING:  (1.30, 5.0, 0.07, 0.80),
-    state_bus.SPEAKING:  (0.80, 6.5, 0.14, 1.00),
+# Per-state targets: (spin rad/s, breathe speed, breathe amp, jitter px, brightness)
+_TARGET = {
+    state_bus.IDLE:      (0.22, 1.2, 0.035, 0.0, 0.55),
+    state_bus.LISTENING: (0.55, 3.0, 0.110, 0.0, 0.85),
+    state_bus.THINKING:  (1.20, 5.0, 0.060, 6.0, 0.85),
+    state_bus.SPEAKING:  (0.80, 6.0, 0.130, 1.5, 1.00),
 }
-
-CYAN = (0, 255, 255)
+_EASE = 6.0          # higher = snappier easing toward the target (~0.3s settle)
 
 
 def _fibonacci_sphere(n: int):
-    """Return n roughly-even (x, y, z) unit vectors on a sphere."""
     pts = []
-    golden = math.pi * (3.0 - math.sqrt(5.0))      # golden angle
+    golden = math.pi * (3.0 - math.sqrt(5.0))
     for i in range(n):
-        y = 1.0 - (i / float(n - 1)) * 2.0          # y from 1 to -1
+        y = 1.0 - (i / float(n - 1)) * 2.0
         r = math.sqrt(max(0.0, 1.0 - y * y))
         theta = golden * i
         pts.append((math.cos(theta) * r, y, math.sin(theta) * r))
@@ -42,50 +48,91 @@ def _fibonacci_sphere(n: int):
 
 
 class ParticleSphere:
-    def __init__(self, count: int = 600, radius: int = 170):
+    def __init__(self, count: int = 2000, radius: int = 200):
         self.points = _fibonacci_sphere(count)
+        # static per-point phase so jitter looks organic, not uniform
+        self.phase = [random.random() * math.tau for _ in range(count)]
         self.base_radius = radius
-        self.ay = 0.0                                # accumulated yaw
-        self.ax = 0.0                                # accumulated pitch
-        self.t = 0.0                                 # time accumulator for breathe
+        self.ay = self.ax = 0.0
+        self.t = 0.0
+        self.ring_a = [0.0, 1.0, 2.0]
+        # eased live parameters
+        self.spin = self.breathe_spd = self.breathe_amp = self.jitter = 0.0
+        self.bright = 0.55
 
-    def update(self, dt: float, state: str) -> None:
-        spin, breathe_spd, _amp, _b = _TUNE.get(state, _TUNE[state_bus.IDLE])
-        self.ay += spin * dt
-        self.ax += spin * 0.35 * dt                  # slight pitch for depth
-        self.t += breathe_spd * dt
+    def _ease_toward(self, state, tokens_per_sec, dt):
+        spin, bspd, bamp, jit, br = _TARGET.get(state, _TARGET[state_bus.IDLE])
+        # token throughput speeds up the spin during active states
+        if state in (state_bus.THINKING, state_bus.SPEAKING) and tokens_per_sec:
+            spin += min(tokens_per_sec / 40.0, 1.5)
+        k = min(1.0, _EASE * dt)
+        self.spin += (spin - self.spin) * k
+        self.breathe_spd += (bspd - self.breathe_spd) * k
+        self.breathe_amp += (bamp - self.breathe_amp) * k
+        self.jitter += (jit - self.jitter) * k
+        self.bright += (br - self.bright) * k
 
-    def draw(self, surface, center, state: str) -> None:
-        import pygame
+    def update(self, dt, state, mic_level=0.0, tokens_per_sec=0.0):
+        self._ease_toward(state, tokens_per_sec, dt)
+        self.ay += self.spin * dt
+        self.ax += self.spin * 0.35 * dt
+        self.t += self.breathe_spd * dt
+        for i in range(len(self.ring_a)):
+            self.ring_a[i] += (0.3 + 0.2 * i) * dt
+        self._mic = max(0.0, min(1.0, mic_level))
 
-        _spin, _bspd, amp, bright = _TUNE.get(state, _TUNE[state_bus.IDLE])
-        breathe = 1.0 + amp * math.sin(self.t)
-        radius = self.base_radius * breathe
+    def draw(self, surface, center, state):
         cx, cy = center
+        # live radius: base breathe + mic-driven expansion during listen/speak
+        breathe = 1.0 + self.breathe_amp * math.sin(self.t)
+        mic_boost = 1.0 + 0.35 * self._mic if state in (
+            state_bus.LISTENING, state_bus.SPEAKING) else 1.0
+        radius = self.base_radius * breathe * mic_boost
+
+        self._draw_back_grid(surface, center, radius)
 
         cosy, siny = math.cos(self.ay), math.sin(self.ay)
         cosx, sinx = math.cos(self.ax), math.sin(self.ax)
-
-        for (x, y, z) in self.points:
-            # rotate around Y then X
+        jit = self.jitter
+        for idx, (x, y, z) in enumerate(self.points):
             x1 = x * cosy + z * siny
             z1 = -x * siny + z * cosy
             y1 = y * cosx - z1 * sinx
             z2 = y * sinx + z1 * cosx
-
-            # simple perspective: closer points (z2 -> +1) are bigger/brighter
-            depth = (z2 + 1.6) / 2.6                  # ~0.23..1.0
+            depth = (z2 + 1.6) / 2.6
             px = cx + x1 * radius
             py = cy + y1 * radius
-
-            shade = max(0.0, min(1.0, depth * bright))
-            col = (int(CYAN[0] * shade), int(CYAN[1] * shade), int(CYAN[2] * shade))
-            size = max(1, int(2.6 * depth))
+            if jit > 0.2:
+                j = jit * (0.5 + 0.5 * math.sin(self.t * 2.0 + self.phase[idx]))
+                px += (self.phase[idx] - math.pi) / math.pi * j
+                py += math.sin(self.phase[idx] * 3.0) * j
+            shade = max(0.0, min(1.0, depth * self.bright))
+            col = (int(0 * shade), int(255 * shade), int(255 * shade))
+            size = max(1, int(2.4 * depth))
             pygame.draw.circle(surface, col, (int(px), int(py)), size)
 
-        # faint core glow so the sphere reads as a solid orb, not just dots
-        glow_r = int(radius * 0.5)
-        glow = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
-        alpha = int(40 * bright)
-        pygame.draw.circle(glow, (0, 255, 255, alpha), (glow_r, glow_r), glow_r)
-        surface.blit(glow, (cx - glow_r, cy - glow_r))
+        self._draw_rings(surface, center, radius)
+        self._draw_core_glow(surface, center, radius)
+
+    def _draw_back_grid(self, surface, center, radius):
+        cx, cy = center
+        for rr in range(1, 5):
+            pygame.draw.circle(surface, theme.GRID, (cx, cy), int(radius * rr / 3), 1)
+
+    def _draw_rings(self, surface, center, radius):
+        cx, cy = center
+        for i, a in enumerate(self.ring_a):
+            rr = radius * (1.25 + 0.18 * i)
+            rect = pygame.Rect(0, 0, int(rr * 2), int(rr * 2 * (0.32 + 0.12 * i)))
+            rect.center = (cx, cy)
+            ring = pygame.Surface((rect.w + 4, rect.h + 4), pygame.SRCALPHA)
+            pygame.draw.ellipse(ring, (0, 180, 200, 90), (2, 2, rect.w, rect.h), 1)
+            rot = pygame.transform.rotate(ring, math.degrees(a) * (1 if i % 2 else -1))
+            surface.blit(rot, rot.get_rect(center=(cx, cy)))
+
+    def _draw_core_glow(self, surface, center, radius):
+        cx, cy = center
+        gr = int(radius * 0.55)
+        glow = pygame.Surface((gr * 2, gr * 2), pygame.SRCALPHA)
+        pygame.draw.circle(glow, (0, 255, 255, int(45 * self.bright)), (gr, gr), gr)
+        surface.blit(glow, (cx - gr, cy - gr))

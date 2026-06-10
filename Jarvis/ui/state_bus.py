@@ -1,77 +1,72 @@
 """
-The state bus — the one contract between the voice stack and the UI overlay.
+The state bus — the single contract between the voice stack and the HUD overlay.
 
-The voice loop calls publish(...) on every state change; the overlay process
-reads the same file ~30x/second. They share nothing but this JSON file, so:
+The voice loop (and brain/tts) call publish(...) / event(...) on state changes;
+the overlay process reads the same file ~30-60x/second. They share nothing but
+this JSON file, so:
   - the overlay can crash/restart without touching the voice stack,
   - the voice stack never imports pygame or blocks on rendering,
-  - Phase 7 can move the overlay to the host and pipe this file over a bridge.
+  - Phase 7 can move the overlay to the host and read this file over a bridge.
 
-DEPENDENCY-FREE on purpose (stdlib only), like state.py — the voice loop must be
-able to import and call this with zero risk of a missing optional package.
+DEPENDENCY-FREE on purpose (stdlib only), like state.py — the voice loop, brain,
+and tts must import and call this with zero risk of a missing optional package.
 
 Writes are atomic (temp file in the same dir + os.replace) so a reader polling
-mid-write never sees a half-written or empty file.
+mid-write never sees a half-written or empty file. Never raises into the caller.
 """
 
 import json
 import os
 import tempfile
+import threading
 import time
+from collections import deque
 
-# Live in the OS temp dir, NOT the project folder (CLAUDE.md rule #8 keeps Jarvis
-# out of its own tree; the overlay is a separate process that only needs a shared
-# scratch location). A fixed name so the reader knows where to look.
 STATE_FILE = os.path.join(tempfile.gettempdir(), "jarvis_state.json")
 
-# Canonical states the sphere + badge react to.
+# Canonical pipeline states.
 IDLE = "idle"
 LISTENING = "listening"
 THINKING = "thinking"
 SPEAKING = "speaking"
 
-# Human-readable badge text per state (top-right of the overlay).
+# Badge text per state (top bar).
 BADGE = {
-    IDLE: "ALWAYS LISTENING",
+    IDLE: "STANDBY",
     LISTENING: "LISTENING",
     THINKING: "PROCESSING",
     SPEAKING: "SPEAKING",
 }
 
-# In-process cache of the last full state so publish() can update just one field
-# (e.g. only the state, keeping the last conversation text) without the caller
-# having to resend everything.
+_MAX_EVENTS = 30                      # ring-buffer cap kept in the state file
+
+_lock = threading.Lock()
+_events: deque = deque(maxlen=_MAX_EVENTS)
 _last = {
     "state": IDLE,
     "user_text": "",
     "jarvis_text": "",
     "model": "",
-    "phase": "",
+    "phase": "Phase 5",
+    "mic_level": 0.0,             # 0..1 live audio envelope (mic when listening, TTS when speaking)
+    "tokens_per_sec": 0.0,        # real, from the last Ollama response
+    "latency_ms": 0,             # real, last turn model round-trip
+    "cpu_pct": None,
+    "ram_pct": None,
     "gpu_temp": None,
     "vram_used_mb": None,
     "vram_total_mb": None,
+    "objective": {"label": "STANDBY", "pct": 100},
+    "events": [],
     "ts": 0.0,
 }
 
 
-def publish(state: str | None = None, **fields) -> None:
-    """
-    Update the shared state file. Pass `state` to change the pipeline state and/or
-    any of: user_text, jarvis_text, model, phase, gpu_temp, vram_used_mb,
-    vram_total_mb. Unspecified fields keep their previous value.
-
-    Never raises into the caller — a UI write failure must not disturb a voice
-    turn, so any error is swallowed (best-effort telemetry).
-    """
+def _write_locked() -> None:
+    """Atomically write the current _last snapshot. Caller holds _lock."""
+    _last["events"] = list(_events)
+    _last["ts"] = time.time()
     try:
-        if state is not None:
-            _last["state"] = state
-        for k, v in fields.items():
-            if k in _last:
-                _last[k] = v
-        _last["ts"] = time.time()
-
-        # Atomic write: temp file in the same directory, then os.replace().
         d = os.path.dirname(STATE_FILE)
         fd, tmp = tempfile.mkstemp(prefix=".jarvis_state.", dir=d)
         try:
@@ -79,45 +74,81 @@ def publish(state: str | None = None, **fields) -> None:
                 json.dump(_last, f)
             os.replace(tmp, STATE_FILE)
         except Exception:
-            # Clean up the temp file if the replace failed.
             try:
                 os.remove(tmp)
             except OSError:
                 pass
     except Exception:
-        pass            # telemetry is never worth crashing a turn over
+        pass
+
+
+def publish(state: str | None = None, **fields) -> None:
+    """
+    Update the shared state. Pass `state` to change the pipeline state and/or any
+    known field (user_text, jarvis_text, model, phase, mic_level, tokens_per_sec,
+    latency_ms, cpu_pct, ram_pct, gpu_temp, vram_used_mb, vram_total_mb,
+    objective). Unspecified fields keep their previous value. Never raises.
+    """
+    try:
+        with _lock:
+            if state is not None:
+                _last["state"] = state
+            for k, v in fields.items():
+                if k in _last:
+                    _last[k] = v
+            _write_locked()
+    except Exception:
+        pass
+
+
+def event(msg: str) -> None:
+    """Append a timestamped telemetry event (real pipeline activity) and flush."""
+    try:
+        line = f"{time.strftime('%H:%M:%S')} {msg}"
+        with _lock:
+            _events.append(line)
+            _write_locked()
+    except Exception:
+        pass
+
+
+def set_mic_level(level: float) -> None:
+    """Hot path: update only the live audio envelope. Cheap, atomic, never raises."""
+    try:
+        with _lock:
+            _last["mic_level"] = max(0.0, min(1.0, float(level)))
+            _write_locked()
+    except Exception:
+        pass
+
+
+def _default() -> dict:
+    d = {
+        "state": IDLE, "user_text": "", "jarvis_text": "", "model": "",
+        "phase": "Phase 5", "mic_level": 0.0, "tokens_per_sec": 0.0,
+        "latency_ms": 0, "cpu_pct": None, "ram_pct": None, "gpu_temp": None,
+        "vram_used_mb": None, "vram_total_mb": None,
+        "objective": {"label": "STANDBY", "pct": 100}, "events": [], "ts": 0.0,
+    }
+    return d
 
 
 def read() -> dict:
-    """
-    Read the current state (overlay side). Returns a dict with all known keys;
-    on any error (missing/half-written file) returns a safe idle default so the
-    overlay renders something rather than crashing.
-    """
+    """Overlay side: read the current state. Safe idle default on any error."""
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        # Backfill any missing keys so the overlay can index freely.
-        out = dict(_default())
+        out = _default()
         out.update({k: data.get(k, out[k]) for k in out})
         return out
     except Exception:
         return _default()
 
 
-def _default() -> dict:
-    return {
-        "state": IDLE,
-        "user_text": "",
-        "jarvis_text": "",
-        "model": "",
-        "phase": "",
-        "gpu_temp": None,
-        "vram_used_mb": None,
-        "vram_total_mb": None,
-        "ts": 0.0,
-    }
+def current_state() -> str:
+    """In-process current state (no file read) — for the voice side's own threads."""
+    return _last["state"]
 
 
 def badge_text(state: str) -> str:
-    return BADGE.get(state, state.upper())
+    return BADGE.get(state, str(state).upper())
