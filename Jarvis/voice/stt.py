@@ -49,31 +49,44 @@ def make_recorder(
 
     compute_type: float16 on GPU (native tensor-core path, fastest), int8 on CPU.
     """
+    import inspect
+
     fw_device, gpu_index = resolve_device(device, env_override="JARVIS_STT_DEVICE")
-    model = whisper_model or os.getenv("JARVIS_STT_MODEL", "small.en")
+    # medium.en default (was small.en): noticeably better with slang/casual
+    # speech; ~1.5GB fp16 on GPU, fits fine beside qwen3:8b on 12GB.
+    model = whisper_model or os.getenv("JARVIS_STT_MODEL", "medium.en")
     silence = post_speech_silence if post_speech_silence is not None else \
         float(os.getenv("JARVIS_STT_SILENCE", "1.0"))
     compute = "float16" if fw_device == "cuda" else "int8"
 
-    # First-words clipping fix (two buffers, both env-tunable):
-    #   wake_word_buffer_duration — audio trimmed around the wake word so "hey
-    #   jarvis" itself isn't transcribed. We had 1.0s, which ALSO swallowed the
-    #   first words spoken right after the wake word; 0.4s trims the phrase
-    #   without eating speech.
-    #   pre_recording_buffer_duration — rolling buffer kept from BEFORE voice
-    #   onset is detected; 2.5s (default 1.0) means speech that starts before
-    #   VAD reacts is still captured in full.
-    wake_buf = float(os.getenv("JARVIS_STT_WAKEBUFFER", "0.4"))
-    pre_buf = float(os.getenv("JARVIS_STT_PREBUFFER", "2.5"))
+    # First-words clipping (both env-tunable):
+    #   wake_word_buffer_duration — trims "hey jarvis" out of the recording;
+    #   too high also eats the first words. 0.2s (was 0.4, originally 1.0).
+    #   pre_recording_buffer_duration — rolling buffer from BEFORE voice onset
+    #   is detected; 3.0s keeps early speech intact.
+    wake_buf = float(os.getenv("JARVIS_STT_WAKEBUFFER", "0.2"))
+    pre_buf = float(os.getenv("JARVIS_STT_PREBUFFER", "3.0"))
+
+    # Vocabulary bias: Whisper honors an initial prompt as "style/context",
+    # which pulls modern phrases + Neil's proper nouns toward correct spellings.
+    vocab = os.getenv("JARVIS_STT_VOCAB", "")
+    initial_prompt = (
+        "Casual modern conversation with a voice assistant named Jarvis. "
+        "Common terms: Jarvis, sir, Grok, Claude, Ollama, qwen, Gemini, "
+        "Valorant, OBS, Twitch, Discord, Spotify, GitHub, VRAM, GPU, IPO, "
+        "SpaceX, crypto, rizz, sus, lowkey, no cap, fr, bet, GG, vibe, "
+        "cooked, goated." + (f" Also: {vocab}." if vocab else ""))
+
     print(f"[stt] model={model} device={fw_device} compute={compute} "
           f"silence={silence}s wake_buf={wake_buf}s pre_buf={pre_buf}s")
 
-    return AudioToTextRecorder(
+    kwargs = dict(
         model=model,
         device=fw_device,
         gpu_device_index=gpu_index,
         compute_type=compute,
         beam_size=5,
+        initial_prompt=initial_prompt,
         wakeword_backend="openwakeword",
         openwakeword_model_paths=wake_word_model_paths,
         wake_words_sensitivity=sensitivity,
@@ -81,6 +94,15 @@ def make_recorder(
         pre_recording_buffer_duration=pre_buf,
         post_speech_silence_duration=silence,
     )
+    # Rule #4: filter kwargs against the INSTALLED RealtimeSTT signature so a
+    # version that lacks a parameter (e.g. initial_prompt) degrades gracefully
+    # instead of crashing at boot.
+    accepted = inspect.signature(AudioToTextRecorder.__init__).parameters
+    dropped = [k for k in kwargs if k not in accepted]
+    if dropped:
+        print(f"[stt] note: installed RealtimeSTT lacks {dropped} — skipped")
+    return AudioToTextRecorder(
+        **{k: v for k, v in kwargs.items() if k in accepted})
 
 
 def listen_for_followup(recorder, timeout: float) -> str | None:
@@ -104,6 +126,10 @@ def listen_for_followup(recorder, timeout: float) -> str | None:
       3. recorder.abort() is assumed to exist in your installed RealtimeSTT
          version; if not, swap for the correct cancel/stop call.]
     """
+    import time as _time
+    _time.sleep(0.15)        # let the just-unmuted mic stream settle — without
+    # this the first follow-up capture sometimes starts deaf (Neil's "doesn't
+    # listen after talking back to me").
     result: list[str] = []
     done = threading.Event()
     orig_wake_words = getattr(recorder, "wake_words", None)

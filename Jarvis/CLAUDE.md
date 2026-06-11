@@ -303,7 +303,23 @@ classifies each user utterance and sends it to the right brain:
     the Jarvis project folder.
   - All API keys optional; a missing key = that source shows "n/a" and the briefing
     skips it, never crashes.
-- **Phase 8 — VM Sandbox & Host Isolation (final phase).**
+- **Phase 8 — Additions & Multi-PC Connections (Neil's wishlist, 2026-06-11).**
+
+  Rolling home for approved quality-of-life additions, plus the headline
+  feature: **connect Jarvis to Neil's other PCs**.
+  - Multi-PC: a lightweight Jarvis "node" agent on each other PC (same state-bus
+    JSON contract over the network) so Neil can ask the main Jarvis to check
+    vitals, browse files (read-only first), launch apps, or dispatch jobs on a
+    remote machine ("on my laptop, open steam"). Auth via a shared secret in
+    .env; rule #8 applies per-machine; every remote WRITE action confirm-gated.
+  - Already landed under this banner: autonomous task board w/ sub-agents +
+    budget watcher; ask-and-learn (unknown request -> Jarvis asks, remembers
+    the answer as a routine); act-like-me browser control (tab close, etc.);
+    live IP geolocation; Gmail/Calendar browser fallback.
+  - Backlog: resolve the Gemini AQ. key properly; xAI Agent Tools API for live
+    Grok grounding; HUD business view; phone notifications via ntfy.
+
+- **Phase 9 — VM Sandbox & Host Isolation (final phase).**
 
   Move Jarvis's Python runtime into a Windows VM (Hyper-V or VMware) for full
   host isolation:

@@ -239,7 +239,8 @@ def run() -> int:
         panels.comm_log(screen, shifted(L["comm"], -off, 0), history, alpha=a)
         panels.telemetry(screen, shifted(L["telem"], -off, 0), st, alpha=a)
         panels.vitals(screen, shifted(L["vitals"], off, 0), st, alpha=a)
-        panels.radar(screen, shifted(L["radar"], off, 0), st, sweep, blips, alpha=a)
+        panels.tasks(screen, shifted(L["radar"], off, 0),
+                     st.get("tasks") or [], alpha=a)
         panels.processes(screen, shifted(L["procs"], off, 0),
                          st.get("top_procs") or [], alpha=a)
         panels.dock(screen, shifted(L["dock"], 0, off // 2), st, wave, now, alpha=a)

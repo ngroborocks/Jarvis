@@ -90,7 +90,13 @@ def main() -> int:
                 panels.comm_log(screen, rects["comm"], hist, alpha=alpha)
                 panels.telemetry(screen, rects["telem"], st, alpha=alpha)
                 panels.vitals(screen, rects["vitals"], st, alpha=alpha)
-                panels.radar(screen, rects["radar"], st, 1.2, blips, alpha=alpha)
+                panels.tasks(screen, rects["radar"],
+                             [{"label": "plan the launch event", "pct": 40,
+                               "status": "running"},
+                              {"label": "research spacex ipo", "pct": 100,
+                               "status": "done"},
+                              {"label": "sort downloads", "pct": 70,
+                               "status": "wrapping"}], alpha=alpha)
                 panels.processes(screen, rects["procs"], procs, alpha=alpha)
                 panels.dock(screen, rects["dock"], st, wave, now, alpha=alpha)
                 panels.conversation(screen, rects["convo"], st, 0.8, alpha=alpha)
@@ -110,6 +116,7 @@ def main() -> int:
     panels.dock(screen, rects["dock"], st, [], time.time())
     panels.comm_log(screen, rects["comm"], [("user", ""), ("jarvis", "ok")])
     panels.processes(screen, rects["procs"], [])      # empty -> "scanning..."
+    panels.tasks(screen, rects["radar"], [])          # empty -> "just ask"
     frames += 1
 
     print(f"[smoke] rendered {frames} frames OK "

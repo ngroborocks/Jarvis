@@ -104,7 +104,18 @@ _EMAIL_TRIGGERS = ("check my email", "check my mail", "read my email",
 
 # Multitask visibility: status of background Claude jobs + learning runs.
 _JOBSTATUS_TRIGGERS = ("what are you working on", "job status", "task status",
-                       "how are the jobs", "what's running", "what is running")
+                       "how are the jobs", "what's running", "what is running",
+                       "task board", "how are the tasks")
+
+# Autonomous task board: "new task <anything>" -> a Claude agent just does it.
+_TASK_PREFIXES = ("new task", "add a task", "add task", "start a task",
+                  "start task", "task")
+
+# Browser tab-level control (acts like Neil at the keyboard).
+_TAB_CLOSE_TRIGGERS = ("close the tab", "close this tab", "close that tab",
+                       "close the current tab", "close tab")
+_BROWSER_CLOSE_TRIGGERS = ("close the browser", "close chrome entirely",
+                           "close the whole browser")
 
 # Co-pilot briefing triggers (Phase 7).
 _BRIEFING_TRIGGERS = ("how's everything", "how is everything", "daily briefing",
@@ -385,9 +396,10 @@ def _turn_error_reply(e: Exception) -> str:
 #   JARVIS_BARGE_IN=on|off   JARVIS_BARGE_THRESH=0.55   JARVIS_BARGE_HOLD=0.4
 _BARGE_IN = os.getenv("JARVIS_BARGE_IN", "on").strip().lower() in (
     "on", "1", "true", "yes")
-_BARGE_THRESH = float(os.getenv("JARVIS_BARGE_THRESH", "0.55"))
-_BARGE_HOLD_S = float(os.getenv("JARVIS_BARGE_HOLD", "0.4"))
+_BARGE_THRESH = float(os.getenv("JARVIS_BARGE_THRESH", "0.5"))
+_BARGE_HOLD_S = float(os.getenv("JARVIS_BARGE_HOLD", "0.3"))
 _mic_monitor = None                  # set by _start_mic_publisher
+_pending_learn: str | None = None    # ask-and-learn: phrase awaiting a lesson
 
 
 def _start_barge_watch():
@@ -546,6 +558,11 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_calendar = any(t in t_low for t in _CALENDAR_TRIGGERS)
                 is_email = any(t in t_low for t in _EMAIL_TRIGGERS)
                 type_req = _TYPE_RE.match(user_text.strip().rstrip(".!?"))
+                task_text = _strip_prefix(user_text, _TASK_PREFIXES)
+                is_tab_close = any(t_low.startswith(t) or t == t_low
+                                   for t in _TAB_CLOSE_TRIGGERS)
+                is_browser_close = any(t in t_low
+                                       for t in _BROWSER_CLOSE_TRIGGERS)
                 desktop_req = _desktop_intent(user_text)
                 is_special = (_is_dispatch(user_text) or _is_reload(user_text)
                               or ai_req is not None or search_query is not None
@@ -557,7 +574,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or is_learn_progress or is_learn_resume
                               or is_learn_pause or is_briefing or is_jobstatus
                               or is_calendar or is_email
-                              or type_req is not None
+                              or type_req is not None or task_text is not None
+                              or is_tab_close or is_browser_close
                               or desktop_req is not None)
                 routine_reply = None if is_special else routines.handle(user_text)
                 if datetime_reply is not None:
@@ -566,6 +584,21 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     from copilot import briefing as copilot_briefing
                     state_bus.event("briefing requested")
                     reply = copilot_briefing.briefing()
+                elif task_text is not None:
+                    from agents import taskboard
+                    state_bus.event(f"task: {task_text[:30]}")
+                    reply = taskboard.submit(
+                        task_text, lambda t: _say(speak, recorder, t))
+                elif is_tab_close:
+                    try:
+                        reply = registry.run("tab_close")
+                    except registry.ToolError as e:
+                        reply = f"I couldn't close the tab, sir. ({e})"
+                elif is_browser_close:
+                    from tools import confirm
+                    reply = confirm.stage(
+                        "Closing the whole browser",
+                        lambda: registry.run("window_close", "chrome"))
                 elif type_req is not None:
                     txt, win = type_req.group("text"), type_req.group("win")
                     state_bus.event(f"inject: type into {win[:20]}")
@@ -575,12 +608,23 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         reply = f"I couldn't type there, sir. ({e})"
                 elif is_calendar:
                     from copilot import google_workspace as gw
-                    reply = gw.calendar_today()
+                    if gw.connected():
+                        reply = gw.calendar_today()
+                    else:
+                        # Neil's preference: no API connected -> act like him
+                        # and just open it in the browser.
+                        registry.run("browser_tab", "https://calendar.google.com")
+                        reply = "Google isn't linked yet, sir — opening your calendar in a tab instead."
                 elif is_email:
                     from copilot import google_workspace as gw
-                    reply = gw.email_summary()
+                    if gw.connected():
+                        reply = gw.email_summary()
+                    else:
+                        registry.run("browser_tab", "https://mail.google.com")
+                        reply = "Google isn't linked yet, sir — opening Gmail in a tab instead."
                 elif is_jobstatus:
-                    parts = [agent_dispatch.status_text()]
+                    from agents import taskboard
+                    parts = [taskboard.board_text(), agent_dispatch.status_text()]
                     try:
                         from learning import store as topic_store
                         if topic_store.list_topics():
@@ -673,6 +717,30 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 # stay alive). Includes Ollama down, a tool blowing up, etc.
                 reply = _turn_error_reply(e)
                 state_bus.event(f"turn error: {type(e).__name__}")
+
+            # Ask-and-learn: if Jarvis just admitted it can't do something,
+            # invite a lesson; if a lesson is pending, the next actionable
+            # utterance becomes a taught routine for the original phrase.
+            global _pending_learn
+            if _pending_learn:
+                lesson = _desktop_intent(user_text)
+                if lesson is not None:
+                    from routines import store as routine_store
+                    from brain.agent import _ARG_NAME as _an
+                    tool, arg = lesson
+                    aname = _an.get(tool)
+                    routine_store.upsert(
+                        _pending_learn[:40].lower().replace(" ", "-"),
+                        _pending_learn.lower(),
+                        [{"tool": tool,
+                          "args": ({aname: arg} if aname and arg else {})}])
+                    reply = (f"Learned, sir. From now on, "
+                             f"'{_pending_learn}' will do exactly that.")
+                _pending_learn = None
+            elif reply and "can't do that yet" in reply.lower():
+                _pending_learn = user_text.strip()
+                reply += (" Tell me what to do — say it as a command — "
+                          "and I'll remember it for next time.")
 
             print(f"Jarvis: {reply}")
             if reply:

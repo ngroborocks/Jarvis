@@ -60,6 +60,7 @@ _last = {
     "vram_used_mb": None,
     "vram_total_mb": None,
     "objective": {"label": "STANDBY", "pct": 100},
+    "tasks": [],                  # [{"label", "pct", "status"}] — agent task board
     "events": [],
     "ts": 0.0,
 }
@@ -131,7 +132,8 @@ def _default() -> dict:
         "phase": "Phase 5", "mic_level": 0.0, "tokens_per_sec": 0.0,
         "latency_ms": 0, "cpu_pct": None, "ram_pct": None, "gpu_temp": None,
         "vram_used_mb": None, "vram_total_mb": None,
-        "objective": {"label": "STANDBY", "pct": 100}, "events": [], "ts": 0.0,
+        "objective": {"label": "STANDBY", "pct": 100}, "tasks": [],
+        "events": [], "ts": 0.0,
     }
     return d
 

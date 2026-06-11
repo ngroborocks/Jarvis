@@ -32,10 +32,14 @@ _CPUTEMP_INTERVAL = 10.0     # ACPI thermal zone poll period (s) — spawns powe
 _lock = threading.Lock()
 _cache = {
     "cpu_pct": None, "ram_pct": None, "cpu_temp": None,
+    "ram_used_gb": None, "ram_total_gb": None,
     "gpu_temp": None, "gpu_util": None,
     "vram_used_mb": None, "vram_total_mb": None,
     "top_procs": [],          # [(name, cpu_pct), ...] max 5
 }
+_gpu_util_ema = None          # smoothed GPU load — raw nvidia-smi samples are
+                              # instantaneous and swing wildly (Neil's report);
+                              # Task Manager-style behavior needs averaging.
 _cputemp_supported = True    # flips False after the first definitive failure
 _thread_started = False
 
@@ -48,10 +52,12 @@ def _poll_cpu_ram():
         return
     try:
         cpu = psutil.cpu_percent(interval=None)     # window = full poll period
-        ram = psutil.virtual_memory().percent
+        vm = psutil.virtual_memory()
         with _lock:
             _cache["cpu_pct"] = round(cpu, 1)
-            _cache["ram_pct"] = round(ram, 1)
+            _cache["ram_pct"] = round(vm.percent, 1)
+            _cache["ram_used_gb"] = round(vm.used / 2**30, 1)
+            _cache["ram_total_gb"] = round(vm.total / 2**30, 1)
     except Exception:
         pass
 
@@ -66,9 +72,13 @@ def _poll_gpu(gpu_index: int = 0):
         )
         temp, util, used, total = [x.strip()
                                    for x in out.strip().splitlines()[0].split(",")]
+        global _gpu_util_ema
+        raw = int(util)
+        _gpu_util_ema = raw if _gpu_util_ema is None else \
+            round(0.6 * _gpu_util_ema + 0.4 * raw, 1)
         with _lock:
             _cache["gpu_temp"] = int(temp)
-            _cache["gpu_util"] = int(util)
+            _cache["gpu_util"] = _gpu_util_ema
             _cache["vram_used_mb"] = int(used)
             _cache["vram_total_mb"] = int(total)
     except Exception:
@@ -216,5 +226,34 @@ def active_model() -> str:
     return os.getenv("OLLAMA_MODEL", "llama3.1:8b")
 
 
+_loc_cache: str | None = None
+
+
 def location() -> str:
-    return os.getenv("JARVIS_LOCATION", "ROANOKE, TX")
+    """Live location: JARVIS_LOCATION override, else IP geolocation (keyless,
+    cached for the session — looked up once, off the render thread's first
+    call is acceptable because stats() warms before the overlay needs it)."""
+    override = os.getenv("JARVIS_LOCATION", "").strip()
+    if override:
+        return override
+    global _loc_cache
+    if _loc_cache is not None:
+        return _loc_cache
+    _loc_cache = "LOCATING..."
+
+    def _lookup():
+        global _loc_cache
+        try:
+            import json
+            import urllib.request
+            with urllib.request.urlopen(
+                    "http://ip-api.com/json/?fields=city,region", timeout=8) as r:
+                d = json.loads(r.read())
+            city = (d.get("city") or "").upper()
+            region = (d.get("region") or "").upper()
+            _loc_cache = f"{city}, {region}" if city else "LOCATION N/A"
+        except Exception:
+            _loc_cache = "LOCATION N/A"
+
+    threading.Thread(target=_lookup, daemon=True, name="geo").start()
+    return _loc_cache

@@ -191,11 +191,15 @@ def telemetry(surface, rect, st, alpha=255):
     theme.panel(surface, rect, fill=theme.CARD_FILL_DARK, alpha=alpha)
     theme.text(surface, "TELEMETRY", (x + 14, y + 8), size=13, color=theme.CYAN,
                bold=True, ui=True, alpha=alpha)
+    f = theme.font(12)
+    max_chars = max(8, (w - 24) // max(1, f.size("M")[0]))   # mono: fixed width
     lines = st["events"][-10:]
     ly = y + h - 24
     for i, line in enumerate(reversed(lines)):        # newest at bottom
+        if len(line) > max_chars:                     # clip to the panel
+            line = line[:max_chars - 1] + "…"
         a = int(min(alpha, max(60, 255 - i * 22)))
-        surf = theme.font(12).render(line, True, theme.HUD_GREEN)
+        surf = f.render(line, True, theme.HUD_GREEN)
         surf.set_alpha(a)
         surface.blit(surf, (x + 12, ly))
         ly -= 17
@@ -221,8 +225,8 @@ def vitals(surface, rect, st, alpha=255):
     rings = [
         ("CPU", (st["cpu_pct"] or 0) / 100.0, _fmt(st["cpu_pct"], "%")),
         ("MEMORY", (st["ram_pct"] or 0) / 100.0, _fmt(st["ram_pct"], "%")),
-        ("GPU", (gpu_util or 0) / 100.0, _fmt(gpu_util, "%")),
-        ("THERMAL", min((st["gpu_temp"] or 0) / 90.0, 1.0), _fmt(st["gpu_temp"], "°")),
+        ("GPU LOAD", (gpu_util or 0) / 100.0, _fmt(gpu_util, "%")),
+        ("GPU TEMP", min((st["gpu_temp"] or 0) / 90.0, 1.0), _fmt(st["gpu_temp"], "°")),
     ]
     for i, (lab, frac, val) in enumerate(rings):
         theme.ring(surface, (x + quarter * i + quarter // 2, ry), rr, frac,
@@ -240,7 +244,7 @@ def vitals(surface, rect, st, alpha=255):
         ("LATENCY", min((st["latency_ms"] or 0) / 3000.0, 1.0),
          _fmt(st["latency_ms"], "ms"), None),
         ("VRAM", vram_frac,
-         f"{st['vram_used_mb']}/{st['vram_total_mb']} MB"
+         f"{(st['vram_used_mb'] or 0) / 1024:.1f}/{st['vram_total_mb'] / 1024:.1f} GB"
          if st["vram_total_mb"] else "n/a", None),
     ]
     for lab, frac, val, col in rows:
@@ -248,10 +252,15 @@ def vitals(surface, rect, st, alpha=255):
                   color=col, alpha=alpha)
         by += 42
 
-    # temps + model lines at the card foot
+    # temps + RAM + model lines at the card foot
     cpu_t = st.get("cpu_temp")
     gpu_t = st.get("gpu_temp")
-    temp_txt = (f"TEMPS  CPU {_fmt(cpu_t, '°C')}  ·  GPU {_fmt(gpu_t, '°C')}")
+    ram_txt = ""
+    if st.get("ram_used_gb") and st.get("ram_total_gb"):
+        ram_txt = (f"  ·  RAM {st['ram_used_gb']:.1f}/"
+                   f"{st['ram_total_gb']:.0f} GB")
+    temp_txt = (f"TEMPS  CPU {_fmt(cpu_t, '°C')}  ·  GPU {_fmt(gpu_t, '°C')}"
+                + ram_txt)
     hot = (cpu_t or 0) > 85 or (gpu_t or 0) > 83
     theme.text(surface, temp_txt, (x + 16, y + h - 42), size=12,
                color=theme.RED if hot else theme.DIM_CYAN, ui=True, alpha=alpha)
@@ -289,36 +298,44 @@ def processes(surface, rect, procs, alpha=255):
         row_y += 24
 
 
-# --- right lower: radar card ------------------------------------------------------
-def radar(surface, rect, st, sweep_angle, blips, alpha=255):
+# --- right middle: AGENT TASKS board (replaces the decorative radar) --------------
+_TASK_COL = {"running": theme.CYAN, "done": theme.HUD_GREEN,
+             "failed": theme.RED, "queued": theme.DIM_CYAN,
+             "wrapping": theme.AMBER}
+
+
+def tasks(surface, rect, task_list, alpha=255):
+    """Live task board: one row + progress bar per spoken task.
+    Each task: {"label": str, "pct": 0-100, "status": running|done|failed|...}."""
     x, y, w, h = rect
     theme.panel(surface, rect, fill=theme.CARD_FILL_DARK, glow_border=True,
                 alpha=alpha)
-    theme.text(surface, "PROXIMITY", (x + 14, y + 10), size=13, color=theme.CYAN,
-               bold=True, ui=True, alpha=alpha)
-    r = min(w, h - 36) // 2 - 14
-    cx, cy = x + w // 2, y + 24 + (h - 36) // 2
-    for rr_ in range(1, 4):
-        pygame.draw.circle(surface, theme.GRID, (cx, cy), int(r * rr_ / 3), 1)
-    pygame.draw.line(surface, theme.GRID, (cx - r, cy), (cx + r, cy), 1)
-    pygame.draw.line(surface, theme.GRID, (cx, cy - r), (cx, cy + r), 1)
-    # sweep + fading trail
-    s = pygame.Surface((w, h), pygame.SRCALPHA)
-    for k in range(14):
-        a = sweep_angle - k * 0.055
-        aa = max(0, 110 - k * 8)
-        pygame.draw.line(s, (0, 240, 255, aa), (cx - x, cy - y),
-                         (cx - x + r * math.cos(a), cy - y + r * math.sin(a)),
-                         2 if k == 0 else 1)
-    # blips (real voice events): (angle, dist 0..1, life 0..1)
-    for ang, dist, life in blips:
-        bx = cx - x + r * dist * math.cos(ang)
-        by = cy - y + r * dist * math.sin(ang)
-        a = max(0, min(255, int(230 * life)))
-        pygame.draw.circle(s, (0, 240, 255, a), (int(bx), int(by)), 3)
-        pygame.draw.circle(s, (160, 255, 255, a // 3), (int(bx), int(by)), 6, 1)
-    s.set_alpha(alpha)
-    surface.blit(s, (x, y))
+    theme.sweep_line(surface, rect, time.time(), speed=20.0)
+    theme.text(surface, "AGENT TASKS", (x + 14, y + 10), size=13,
+               color=theme.CYAN, bold=True, ui=True, alpha=alpha)
+    if not task_list:
+        theme.text(surface, "no active tasks — just ask, sir",
+                   (x + 14, y + 38), size=12, color=theme.FAINT_CYAN,
+                   ui=True, alpha=alpha)
+        return
+    row_y = y + 34
+    f = theme.ui_font(13)
+    for t in task_list[-5:]:
+        if row_y + 34 > y + h:
+            break
+        col = _TASK_COL.get(t.get("status", "running"), theme.CYAN)
+        label = t.get("label", "?")
+        if f.size(label)[0] > w - 90:
+            while label and f.size(label + "…")[0] > w - 90:
+                label = label[:-1]
+            label += "…"
+        theme.text(surface, label, (x + 14, row_y), size=13, color=theme.WHITE,
+                   ui=True, alpha=alpha)
+        theme.text(surface, t.get("status", ""), (x + w - 14, row_y), size=11,
+                   color=col, right=True, ui=True, alpha=alpha)
+        theme.bar(surface, (x + 14, row_y + 18, w - 28, 7),
+                  (t.get("pct") or 0) / 100.0, color=col, alpha=alpha)
+        row_y += 34
 
 
 # --- bottom dock: badge + mic + waveform + objective ------------------------------

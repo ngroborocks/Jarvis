@@ -341,6 +341,35 @@ def _browser_tab(url: str = "") -> str:
         raise registry.ToolError(f"couldn't open a tab: {e}") from e
 
 
+_BROWSER_NAMES = ("chrome", "edge", "opera", "firefox", "brave")
+
+
+def _tab_close() -> str:
+    """Close the active tab of the frontmost browser window: focus it, then a
+    real Ctrl+W keystroke — exactly what Neil would press."""
+    wins = _visible_windows()
+    target = None
+    for h, t in wins:
+        if any(b in t.lower() for b in _BROWSER_NAMES):
+            target = (h, t)
+            break
+    if target is None:
+        raise registry.ToolError("no browser window is open")
+    hwnd, title = target
+    _u32.ShowWindow(hwnd, SW_RESTORE)
+    _u32.SetForegroundWindow(hwnd)
+    try:
+        import keyboard                       # already a core dependency
+        import time as _t
+        _t.sleep(0.25)                        # let focus land first
+        keyboard.send("ctrl+w")
+    except Exception as e:
+        raise registry.ToolError(f"couldn't send Ctrl+W: {e}") from e
+    return "Tab closed, sir."
+
+
+registry.register("tab_close", _tab_close,
+                  description="Close the current tab in the frontmost browser (Ctrl+W).")
 registry.register("app_open", _app_open,
                   description="Open an application or website by name.")
 registry.register("browser_tab", _browser_tab,

@@ -149,18 +149,25 @@ class ParticleSphere:
             size = max(1, int(2.4 * depth))
             pygame.draw.circle(surface, col, (int(px), int(py)), size)
 
+    @staticmethod
+    def _blit_glow(surface, center, radius, color, alpha):
+        """Smooth halo: one FIXED-size cached gradient sprite, scaled to the
+        exact radius every frame. (The old 8px size buckets made the halo pop
+        between sizes as the orb breathed — Neil's 'opening and closing in
+        stages'.) Alpha still buckets (brightness changes are slow/eased)."""
+        r = max(4, int(radius))
+        base = theme.glow_sprite(128, color, max(5, int(alpha) // 5 * 5))
+        s = pygame.transform.scale(base, (r * 2, r * 2))
+        surface.blit(s, (center[0] - r, center[1] - r),
+                     special_flags=pygame.BLEND_ADD)
+
     def _draw_nucleus(self, surface, center, radius):
         cx, cy = center
-        q = lambda v, step: max(8, int(v // step * step))
-        # tight white-hot core bloom (two cached additive sprites)
-        core = theme.glow_sprite(q(radius * 0.30, 8), (190, 255, 255),
-                                 q(130 * self.bright, 5))
-        cw = core.get_width() // 2
-        surface.blit(core, (cx - cw, cy - cw), special_flags=pygame.BLEND_ADD)
-        inner = theme.glow_sprite(q(radius * 0.12, 4), (255, 255, 255),
-                                  q(170 * self.bright, 5))
-        iw = inner.get_width() // 2
-        surface.blit(inner, (cx - iw, cy - iw), special_flags=pygame.BLEND_ADD)
+        # tight white-hot core bloom (two smooth-scaled additive halos)
+        self._blit_glow(surface, center, radius * 0.30, (190, 255, 255),
+                        130 * self.bright)
+        self._blit_glow(surface, center, radius * 0.12, (255, 255, 255),
+                        170 * self.bright)
         # nucleus particle cluster, shimmering
         nr = radius * 0.22
         for i, (x, y, z) in enumerate(self.core):
@@ -205,13 +212,9 @@ class ParticleSphere:
                                        (int(dx), int(dy)), max(1, 3 - j))
 
     def _draw_halo(self, surface, center, radius):
-        """Wide soft cyan corona behind everything (cached, quantized)."""
-        cx, cy = center
-        q = lambda v, step: max(8, int(v // step * step))
-        halo = theme.glow_sprite(q(radius * 1.05, 12), (0, 235, 255),
-                                 q(55 * self.bright, 5))
-        hw = halo.get_width() // 2
-        surface.blit(halo, (cx - hw, cy - hw), special_flags=pygame.BLEND_ADD)
+        """Wide soft cyan corona behind everything (smooth-scaled)."""
+        self._blit_glow(surface, center, radius * 1.05, (0, 235, 255),
+                        55 * self.bright)
 
     def _draw_back_grid(self, surface, center, radius):
         cx, cy = center
