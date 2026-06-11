@@ -94,13 +94,23 @@ _LEARN_PAUSE_TRIGGERS = ("pause learning", "pause your study", "stop learning",
 _TYPE_RE = re.compile(r"^type (?P<text>.+?) (?:in|into) (?:the )?(?P<win>.+)$",
                       re.I)
 
-# Gmail / Calendar (Phase 7 keyed integration, read-only).
+# Gmail / Calendar (Phase 7 keyed integration, read-only). These are checked
+# BEFORE file ops in the chain — "open my email" must never become a file
+# search (the collision that sent calendar requests to Wikipedia).
 _CALENDAR_TRIGGERS = ("what's on my calendar", "what is on my calendar",
                       "my calendar today", "any meetings", "my schedule today",
-                      "check my calendar")
+                      "check my calendar", "open my calendar", "open calendar",
+                      "open the calendar", "show my calendar")
 _EMAIL_TRIGGERS = ("check my email", "check my mail", "read my email",
                    "any new email", "any new mail", "unread email",
-                   "check my inbox")
+                   "check my inbox", "open my email", "open my mail",
+                   "open my inbox", "open gmail", "open my gmail",
+                   "go check my email")
+_EMAIL_SEND_TRIGGERS = ("send an email", "send email", "compose an email",
+                        "write an email", "email someone", "draft an email")
+# Words that LOOK like "open my <file>" but are services, never files.
+_NOT_FILES = {"email", "mail", "gmail", "inbox", "calendar", "schedule",
+              "browser", "spotify", "discord", "steam", "chrome", "youtube"}
 
 # Multitask visibility: status of background Claude jobs + learning runs.
 _JOBSTATUS_TRIGGERS = ("what are you working on", "job status", "task status",
@@ -265,14 +275,19 @@ def _do_websearch(query: str) -> str:
 
 def _file_op(text: str) -> tuple[str, str] | None:
     """Return (op, arg) if text matches a file trigger, else None.
-    op is one of: search, open, summarize."""
+    op is one of: search, open, summarize. Service words ("open my email")
+    are NOT files — they fall through to the email/calendar/desktop intents."""
     t = text.strip().lower()
     for pre in _FILE_SEARCH_PREFIXES:
         if t.startswith(pre):
             return "search", text.strip()[len(pre):].strip(" ,.?")
     for pre in _FILE_OPEN_PREFIXES:
         if t.startswith(pre):
-            return "open", text.strip()[len(pre):].strip(" ,.?")
+            arg = text.strip()[len(pre):].strip(" ,.?")
+            first = arg.lower().split()[0] if arg else ""
+            if arg.lower() in _NOT_FILES or first in _NOT_FILES:
+                return None
+            return "open", arg
     for pre in _FILE_SUMMARIZE_PREFIXES:
         if t.startswith(pre):
             return "summarize", text.strip()[len(pre):].strip(" ,.?")
@@ -396,8 +411,9 @@ def _turn_error_reply(e: Exception) -> str:
 #   JARVIS_BARGE_IN=on|off   JARVIS_BARGE_THRESH=0.55   JARVIS_BARGE_HOLD=0.4
 _BARGE_IN = os.getenv("JARVIS_BARGE_IN", "on").strip().lower() in (
     "on", "1", "true", "yes")
-_BARGE_THRESH = float(os.getenv("JARVIS_BARGE_THRESH", "0.5"))
-_BARGE_HOLD_S = float(os.getenv("JARVIS_BARGE_HOLD", "0.3"))
+_BARGE_THRESH = float(os.getenv("JARVIS_BARGE_THRESH", "0.45"))
+_BARGE_HOLD_S = float(os.getenv("JARVIS_BARGE_HOLD", "0.25"))
+_BARGE_DEBUG = os.getenv("JARVIS_BARGE_DEBUG", "").strip() == "1"
 _mic_monitor = None                  # set by _start_mic_publisher
 _pending_learn: str | None = None    # ask-and-learn: phrase awaiting a lesson
 
@@ -410,12 +426,13 @@ def _start_barge_watch():
     done = threading.Event()
 
     def _watch():
-        hot = 0.0
+        hot, peak = 0.0, 0.0
         while not done.is_set():
             try:
                 lvl = _mic_monitor.level() or 0.0
             except Exception:
                 return
+            peak = max(peak, lvl)
             hot = hot + 0.05 if lvl >= _BARGE_THRESH else 0.0
             if hot >= _BARGE_HOLD_S:
                 print("[barge-in] voice detected — interrupting")
@@ -423,6 +440,10 @@ def _start_barge_watch():
                 STOP.set()
                 return
             time.sleep(0.05)
+        if _BARGE_DEBUG:
+            # Tuning aid: shows how loud the room got vs the threshold.
+            print(f"[barge-in] peak this utterance: {peak:.2f} "
+                  f"(threshold {_BARGE_THRESH})")
 
     threading.Thread(target=_watch, daemon=True, name="barge-in").start()
     return done
@@ -464,6 +485,8 @@ def _start_mic_publisher(recorder) -> None:
         monitor = MicLevelMonitor(recorder)
         monitor.start()
         if not monitor.available():
+            print("[barge-in] UNAVAILABLE — no second mic stream; talking "
+                  "over Jarvis won't interrupt (F5 still cuts speech).")
             return                              # cosmetic fallback; nothing to do
         _mic_monitor = monitor                  # shared with barge-in watcher
 
@@ -479,8 +502,13 @@ def _start_mic_publisher(recorder) -> None:
                 time.sleep(0.05)
 
         threading.Thread(target=_pump, daemon=True, name="mic-level").start()
+        print("[barge-in] armed — talk over me to interrupt "
+              f"(thresh {_BARGE_THRESH}, hold {_BARGE_HOLD_S}s)"
+              if _BARGE_IN else "[barge-in] disabled (JARVIS_BARGE_IN=off)")
     except Exception as e:
         print(f"[loop] mic-level publisher disabled (non-fatal): {e}")
+        print("[barge-in] UNAVAILABLE — the second mic stream didn't open, "
+              "so talking over Jarvis won't interrupt. F5 still cuts speech.")
 
 
 def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
@@ -557,6 +585,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_jobstatus = any(t in t_low for t in _JOBSTATUS_TRIGGERS)
                 is_calendar = any(t in t_low for t in _CALENDAR_TRIGGERS)
                 is_email = any(t in t_low for t in _EMAIL_TRIGGERS)
+                is_email_send = any(t in t_low for t in _EMAIL_SEND_TRIGGERS)
+                if is_calendar or is_email or is_email_send:
+                    file_req = None       # service words are never file ops
                 type_req = _TYPE_RE.match(user_text.strip().rstrip(".!?"))
                 task_text = _strip_prefix(user_text, _TASK_PREFIXES)
                 is_tab_close = any(t_low.startswith(t) or t == t_low
@@ -573,7 +604,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
                               or is_learn_pause or is_briefing or is_jobstatus
-                              or is_calendar or is_email
+                              or is_calendar or is_email or is_email_send
                               or type_req is not None or task_text is not None
                               or is_tab_close or is_browser_close
                               or desktop_req is not None)
@@ -606,6 +637,12 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         reply = registry.run("inject_type", win, txt)
                     except registry.ToolError as e:
                         reply = f"I couldn't type there, sir. ({e})"
+                elif is_email_send:
+                    # Sending stays read-only API-wise; act like Neil instead:
+                    # open a Gmail compose window ready to type.
+                    registry.run("browser_tab",
+                                 "https://mail.google.com/mail/u/0/?fs=1&tf=cm")
+                    reply = "Compose window open, sir — ready when you are."
                 elif is_calendar:
                     from copilot import google_workspace as gw
                     if gw.connected():
@@ -737,7 +774,11 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     reply = (f"Learned, sir. From now on, "
                              f"'{_pending_learn}' will do exactly that.")
                 _pending_learn = None
-            elif reply and "can't do that yet" in reply.lower():
+            elif reply and any(p in reply.lower() for p in
+                               ("can't do that yet", "couldn't find an app",
+                                "i couldn't do that", "i'm not sure what to",
+                                "i had trouble with that")):
+                # Lost on how to do something -> ask and remember the answer.
                 _pending_learn = user_text.strip()
                 reply += (" Tell me what to do — say it as a command — "
                           "and I'll remember it for next time.")

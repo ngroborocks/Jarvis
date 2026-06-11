@@ -73,18 +73,47 @@ _APPS: dict[str, list[str]] = {
     "ollama": [rf"{_lad}\Programs\Ollama\ollama app.exe"],
 }
 
+# Built-in web knowledge by category, so common requests never need teaching
+# or a web lookup. (grok.AI is a PARKED domain — the real one is grok.com.)
 _SITES = {
-    "youtube": "https://youtube.com", "gmail": "https://mail.google.com",
-    "google": "https://google.com", "github": "https://github.com",
-    "twitch": "https://twitch.tv", "reddit": "https://reddit.com",
-    "twitter": "https://x.com", "x": "https://x.com",
-    "netflix": "https://netflix.com", "claude": "https://claude.ai",
-    "chatgpt": "https://chat.openai.com",
-    # grok.AI is a PARKED domain (GoDaddy page) — the real one is grok.com.
+    # productivity
+    "gmail": "https://mail.google.com", "email": "https://mail.google.com",
+    "mail": "https://mail.google.com", "inbox": "https://mail.google.com",
+    "calendar": "https://calendar.google.com",
+    "google calendar": "https://calendar.google.com",
+    "drive": "https://drive.google.com", "docs": "https://docs.google.com",
+    "sheets": "https://sheets.google.com", "slides": "https://slides.google.com",
+    "notion": "https://notion.so", "maps": "https://maps.google.com",
+    "google": "https://google.com", "amazon": "https://amazon.com",
+    "outlook": "https://outlook.live.com", "linkedin": "https://linkedin.com",
+    "canva": "https://canva.com", "figma": "https://figma.com",
+    # AI
+    "claude": "https://claude.ai", "chatgpt": "https://chat.openai.com",
     "grok": "https://grok.com", "gemini": "https://gemini.google.com",
-    "perplexity": "https://perplexity.ai", "amazon": "https://amazon.com",
-    "maps": "https://maps.google.com", "drive": "https://drive.google.com",
+    "perplexity": "https://perplexity.ai",
+    # programming
+    "github": "https://github.com", "stack overflow": "https://stackoverflow.com",
+    "stackoverflow": "https://stackoverflow.com",
+    "leetcode": "https://leetcode.com", "hugging face": "https://huggingface.co",
+    "huggingface": "https://huggingface.co", "vercel": "https://vercel.com",
+    "firebase": "https://console.firebase.google.com",
+    "cloud console": "https://console.cloud.google.com",
+    # gaming
+    "twitch": "https://twitch.tv", "steam store": "https://store.steampowered.com",
+    "epic games": "https://store.epicgames.com", "op gg": "https://op.gg",
+    "tracker": "https://tracker.gg", "chess": "https://chess.com",
+    # media / social
+    "youtube": "https://youtube.com", "youtube music": "https://music.youtube.com",
+    "netflix": "https://netflix.com", "reddit": "https://reddit.com",
+    "twitter": "https://x.com", "x": "https://x.com",
+    "instagram": "https://instagram.com", "tiktok": "https://tiktok.com",
+    "whatsapp": "https://web.whatsapp.com", "spotify web": "https://open.spotify.com",
 }
+
+# Domains that are ENCYCLOPEDIAS, not destinations — a navigation lookup that
+# lands here is wrong ("open my calendar" once opened a Wikipedia article).
+_NO_NAV_DOMAINS = ("wikipedia.org", "fandom.com", "wiktionary.org",
+                   "britannica.com", "merriam-webster.com")
 
 
 def _site_lookup(name: str) -> str | None:
@@ -97,13 +126,17 @@ def _site_lookup(name: str) -> str | None:
     import urllib.request
     try:
         u = "https://api.duckduckgo.com/?" + urllib.parse.urlencode(
-            {"q": name, "format": "json", "no_html": "1", "skip_disambig": "1"})
+            {"q": name + " official site", "format": "json", "no_html": "1",
+             "skip_disambig": "1"})
         req = urllib.request.Request(u, headers={"User-Agent": "Jarvis/1.0"})
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8", "ignore"))
-        for cand in (data.get("AbstractURL"),
-                     (data.get("Results") or [{}])[0].get("FirstURL")):
-            if cand and cand.startswith("http"):
+        # Results[0].FirstURL is the OFFICIAL-site slot; AbstractURL is the
+        # encyclopedia slot and only acceptable when it isn't a wiki.
+        for cand in ((data.get("Results") or [{}])[0].get("FirstURL"),
+                     data.get("AbstractURL")):
+            if cand and cand.startswith("http") and not any(
+                    d in cand.lower() for d in _NO_NAV_DOMAINS):
                 return cand
     except Exception:
         pass

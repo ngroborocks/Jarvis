@@ -413,14 +413,24 @@ def conversation(surface, rect, st, fade, alpha=255):
         return
     x, y, w, h = rect
     a = int(min(alpha, 255 * fade))
+
+    def _fit(text, f):
+        """Clip to the rect width with an ellipsis (long replies were running
+        off both edges of the screen)."""
+        if f.size(text)[0] <= w:
+            return text
+        while text and f.size(text + "…")[0] > w:
+            text = text[:-1]
+        return text + "…"
+
     if st["user_text"]:
         f = theme.ui_font(20)
-        s = f.render(st["user_text"], True, theme.GREY)
+        s = f.render(_fit(st["user_text"], f), True, theme.GREY)
         s.set_alpha(a)
         surface.blit(s, (x + w // 2 - s.get_width() // 2, y))
     if st["jarvis_text"]:
         f = theme.ui_font(22, bold=True)
-        s = f.render(st["jarvis_text"], True, theme.CYAN_HI)
+        s = f.render(_fit(st["jarvis_text"], f), True, theme.CYAN_HI)
         s.set_alpha(a)
         surface.blit(s, (x + w // 2 - s.get_width() // 2, y + 30))
 

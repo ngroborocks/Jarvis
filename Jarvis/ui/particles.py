@@ -111,6 +111,7 @@ class ParticleSphere:
 
         self._draw_back_grid(surface, center, radius)
         self._draw_halo(surface, center, radius)         # under the particles
+        self._draw_membrane(surface, center, radius)     # cell-wall rim
         self._draw_shell(surface, center, self.outer, radius,
                          self.ay, self.ax, hot=False)
         self._draw_shell(surface, center, self.inner, radius * 0.55,
@@ -152,12 +153,12 @@ class ParticleSphere:
     @staticmethod
     def _blit_glow(surface, center, radius, color, alpha):
         """Smooth halo: one FIXED-size cached gradient sprite, scaled to the
-        exact radius every frame. (The old 8px size buckets made the halo pop
-        between sizes as the orb breathed — Neil's 'opening and closing in
-        stages'.) Alpha still buckets (brightness changes are slow/eased)."""
+        exact radius every frame (no size buckets = no breathing 'stages').
+        Base sprite is 512px and we scale DOWN with smoothscale — scaling the
+        old 128px sprite UP was the pixelation Neil saw."""
         r = max(4, int(radius))
-        base = theme.glow_sprite(128, color, max(5, int(alpha) // 5 * 5))
-        s = pygame.transform.scale(base, (r * 2, r * 2))
+        base = theme.glow_sprite(512, color, max(5, int(alpha) // 5 * 5))
+        s = pygame.transform.smoothscale(base, (r * 2, r * 2))
         surface.blit(s, (center[0] - r, center[1] - r),
                      special_flags=pygame.BLEND_ADD)
 
@@ -215,6 +216,21 @@ class ParticleSphere:
         """Wide soft cyan corona behind everything (smooth-scaled)."""
         self._blit_glow(surface, center, radius * 1.05, (0, 235, 255),
                         55 * self.bright)
+
+    def _draw_membrane(self, surface, center, radius):
+        """Thin bright rim at the sphere boundary — the 'cell wall'. Two
+        antialiased circles + a faint outer echo, pulsing gently."""
+        cx, cy = center
+        pulse = 0.75 + 0.25 * math.sin(self.t * 0.9)
+        r = int(radius)
+        s = pygame.Surface((r * 2 + 8, r * 2 + 8), pygame.SRCALPHA)
+        c = (0, 240, 255)
+        pygame.draw.circle(s, (*c, int(90 * self.bright * pulse)),
+                           (r + 4, r + 4), r, 2)
+        pygame.draw.circle(s, (*c, int(30 * self.bright * pulse)),
+                           (r + 4, r + 4), min(r + 3, r * 2), 1)
+        surface.blit(s, (cx - r - 4, cy - r - 4),
+                     special_flags=pygame.BLEND_ADD)
 
     def _draw_back_grid(self, surface, center, radius):
         cx, cy = center

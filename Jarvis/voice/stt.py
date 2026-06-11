@@ -52,9 +52,10 @@ def make_recorder(
     import inspect
 
     fw_device, gpu_index = resolve_device(device, env_override="JARVIS_STT_DEVICE")
-    # medium.en default (was small.en): noticeably better with slang/casual
-    # speech; ~1.5GB fp16 on GPU, fits fine beside qwen3:8b on 12GB.
-    model = whisper_model or os.getenv("JARVIS_STT_MODEL", "medium.en")
+    # large-v3-turbo default: large-v3 accuracy at ~8x its speed, ~1.6GB fp16 —
+    # best slang/casual-speech recognition that fits the 4070 Ti. Falls back
+    # at runtime (below) if the installed faster-whisper doesn't know it.
+    model = whisper_model or os.getenv("JARVIS_STT_MODEL", "large-v3-turbo")
     silence = post_speech_silence if post_speech_silence is not None else \
         float(os.getenv("JARVIS_STT_SILENCE", "1.0"))
     compute = "float16" if fw_device == "cuda" else "int8"
@@ -101,8 +102,16 @@ def make_recorder(
     dropped = [k for k in kwargs if k not in accepted]
     if dropped:
         print(f"[stt] note: installed RealtimeSTT lacks {dropped} — skipped")
-    return AudioToTextRecorder(
-        **{k: v for k, v in kwargs.items() if k in accepted})
+    filtered = {k: v for k, v in kwargs.items() if k in accepted}
+    try:
+        return AudioToTextRecorder(**filtered)
+    except Exception as e:
+        # Safety ladder: an unknown model name (or download failure) must not
+        # kill boot — drop to the previous known-good model.
+        fallback = "medium.en" if model != "medium.en" else "small.en"
+        print(f"[stt] {model!r} failed ({e}) — falling back to {fallback}")
+        filtered["model"] = fallback
+        return AudioToTextRecorder(**filtered)
 
 
 def listen_for_followup(recorder, timeout: float) -> str | None:
