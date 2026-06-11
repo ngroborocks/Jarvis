@@ -1,11 +1,21 @@
 """
-Panel renderers for the HUD. One function per panel so each is independent and
-testable. All take (surface, rect, st) where `st` is the state_bus.read() dict.
+Panel renderers for the HUD (Phase 5 v3 — cinematic pass).
 
-Imported only by the overlay process — pygame at module top is fine.
+One function/class per module so each is independent and testable. Renderers take
+(surface, rect, st, ...) where `st` is the state_bus.read() dict, plus an `alpha`
+for the boot fade-in. Imported only by the overlay process — pygame at module top
+is fine.
+
+Layout language (from the reference reel):
+  - thin top status bar: wordmark + version chip left, metric pills + clock right
+  - left sidebar: COMM LOG chat bubbles (user grey/right, Jarvis cyan/left)
+  - right column: SYSTEM VITALS card (ring gauges + bars) and PROXIMITY radar card
+  - bottom dock: state badge, pulsing mic icon, live waveform, objective bar
+  - background: faint animated neural net + drifting motes, corner brackets
 """
 
 import math
+import random
 import time
 
 import pygame
@@ -17,172 +27,389 @@ def _fmt(v, suffix="", na="n/a"):
     return na if v is None else f"{v}{suffix}"
 
 
-# --- whole-screen framing: grid ticks + corner brackets ---------------------
-def frame(surface, W, H):
-    # corner brackets
-    L = 34
+# --- animated background: neural lattice + drifting motes -------------------
+class NeuralBG:
+    """Faint living-circuit backdrop: dim nodes joined by lines, pulsing slowly,
+    plus tiny cyan motes drifting upward. All direct dim-RGB draws on black —
+    no per-frame alpha surfaces, so it stays cheap."""
+
+    def __init__(self, W, H, n_nodes=42, n_motes=70):
+        self.W, self.H = W, H
+        cx, cy, r_excl = W / 2, H * 0.44, min(W, H) * 0.30
+        self.nodes = []
+        while len(self.nodes) < n_nodes:
+            x, y = random.uniform(0, W), random.uniform(0, H)
+            if math.hypot(x - cx, y - cy) > r_excl:      # keep the orb area clean
+                self.nodes.append((x, y, random.random() * math.tau))
+        # precompute pairs within reach so we never scan n^2 per frame
+        self.links = []
+        for i in range(len(self.nodes)):
+            for j in range(i + 1, len(self.nodes)):
+                d = math.hypot(self.nodes[i][0] - self.nodes[j][0],
+                               self.nodes[i][1] - self.nodes[j][1])
+                if d < min(W, H) * 0.18:
+                    self.links.append((i, j))
+        self.motes = [[random.uniform(0, W), random.uniform(0, H),
+                       random.uniform(6, 18)] for _ in range(n_motes)]
+
+    def draw(self, surface, now, dt):
+        for (i, j) in self.links:
+            x0, y0, p0 = self.nodes[i]
+            x1, y1, p1 = self.nodes[j]
+            pulse = 0.5 + 0.5 * math.sin(now * 0.6 + p0 + p1)
+            v = int(10 + 14 * pulse)
+            pygame.draw.line(surface, (v // 3, v, int(v * 1.25)),
+                             (x0, y0), (x1, y1), 1)
+        for (x, y, p) in self.nodes:
+            pulse = 0.5 + 0.5 * math.sin(now * 0.9 + p)
+            v = int(26 + 36 * pulse)
+            pygame.draw.circle(surface, (0, v, int(v * 1.2)), (int(x), int(y)), 2)
+        for m in self.motes:
+            m[1] -= m[2] * dt                      # drift up
+            if m[1] < -4:
+                m[0], m[1] = random.uniform(0, self.W), self.H + 4
+            pygame.draw.circle(surface, (0, 60, 72), (int(m[0]), int(m[1])), 1)
+
+
+# --- whole-screen framing: corner brackets + edge ticks ----------------------
+def frame(surface, W, H, alpha=255):
+    L = 36
+    col = theme.CYAN if alpha >= 255 else theme.DIM_CYAN
     for (cx, cy, dx, dy) in ((0, 0, 1, 1), (W, 0, -1, 1), (0, H, 1, -1), (W, H, -1, -1)):
-        pygame.draw.line(surface, theme.CYAN, (cx + dx * 6, cy + dy * 6),
-                         (cx + dx * (6 + L), cy + dy * 6), 2)
-        pygame.draw.line(surface, theme.CYAN, (cx + dx * 6, cy + dy * 6),
-                         (cx + dx * 6, cy + dy * (6 + L)), 2)
-    # edge tick marks
-    for x in range(0, W, 40):
-        pygame.draw.line(surface, theme.GRID, (x, 0), (x, 6), 1)
-        pygame.draw.line(surface, theme.GRID, (x, H - 6), (x, H), 1)
-    for y in range(0, H, 40):
-        pygame.draw.line(surface, theme.GRID, (0, y), (6, y), 1)
-        pygame.draw.line(surface, theme.GRID, (W - 6, y), (W, y), 1)
+        pygame.draw.line(surface, col, (cx + dx * 8, cy + dy * 8),
+                         (cx + dx * (8 + L), cy + dy * 8), 2)
+        pygame.draw.line(surface, col, (cx + dx * 8, cy + dy * 8),
+                         (cx + dx * 8, cy + dy * (8 + L)), 2)
+    for x in range(0, W, 48):
+        pygame.draw.line(surface, theme.GRID, (x, 0), (x, 5), 1)
+        pygame.draw.line(surface, theme.GRID, (x, H - 5), (x, H), 1)
+    for y in range(0, H, 48):
+        pygame.draw.line(surface, theme.GRID, (0, y), (5, y), 1)
+        pygame.draw.line(surface, theme.GRID, (W - 5, y), (W, y), 1)
 
 
-# --- top bar ----------------------------------------------------------------
-def top_bar(surface, rect, st, online, uptime_s):
+def make_scanlines(W, H):
+    """Pre-rendered scanline texture: blit once per frame for the CRT/holo feel."""
+    s = pygame.Surface((W, H), pygame.SRCALPHA)
+    for y in range(0, H, 4):
+        pygame.draw.line(s, (0, 0, 0, 26), (0, y), (W, y), 1)
+    return s
+
+
+# --- top bar ------------------------------------------------------------------
+def top_bar(surface, rect, st, online, uptime_s, alpha=255):
     x, y, w, h = rect
-    theme.glow_text(surface, "J.A.R.V.I.S", (x + 8, y + 6), size=30, color=theme.CYAN)
+    # wordmark + tagline
+    theme.glow_text(surface, "J.A.R.V.I.S", (x + 26, y + 10), size=34,
+                    color=theme.CYAN_HI, glow=theme.CYAN, alpha=alpha)
     theme.text(surface, "JUST A RATHER VERY INTELLIGENT SYSTEM",
-               (x + 8, y + 42), size=13, color=theme.DIM_CYAN)
+               (x + 28, y + 48), size=12, color=theme.GREY, ui=True, alpha=alpha)
+    # version / online chip
+    chip_col = theme.CYAN if online else theme.RED
+    chip_lab = "v2.5 — ONLINE" if online else "v2.5 — LINK LOST"
+    theme.pill(surface, (x + 252, y + 18), chip_lab, color=chip_col, alpha=alpha)
 
-    # status chips
-    chips = [("ONLINE", online), ("SECURE", True), ("ENCRYPTED", True), ("AUTO-LOG", True)]
-    cx = x + 360
-    for label, on in chips:
-        col = theme.CYAN if on else theme.FAINT_CYAN
-        tw = theme.font(14, bold=True).size(label)[0]
-        theme.panel(surface, (cx, y + 14, tw + 18, 26),
-                    fill=(0, 50, 60, 110) if on else (0, 20, 25, 90), border=col)
-        theme.text(surface, label, (cx + 9, y + 18), size=14, color=col, bold=True)
-        cx += tw + 30
-
-    # clock + date + location + uptime (right)
+    # right cluster: metric pills then the clock
     now = time.localtime()
-    sub = (time.time() % 1)
-    clock = time.strftime("%H:%M:%S", now) + f".{int(sub*100):02d}"
-    theme.glow_text(surface, clock, (x + w - 8, y + 4), size=34, color=theme.CYAN,
-                    center=False)
-    cw = theme.font(34, bold=True).size(clock)[0]
-    theme.text(surface, clock, (x + w - 8 - cw, y + 4), size=34, color=theme.CYAN, bold=True)
+    clock = time.strftime("%H:%M:%S", now)
+    cw = theme.font(32, bold=True).size(clock)[0]
+    clock_x = x + w - 26 - cw
+    theme.glow_text(surface, clock, (clock_x, y + 8), size=32,
+                    color=theme.WHITE, glow=theme.CYAN, ui=False, alpha=alpha)
     theme.text(surface, time.strftime("%a %d %b %Y", now).upper(),
-               (x + w - 8, y + 44), size=14, color=theme.DIM_CYAN, right=True)
+               (x + w - 26, y + 46), size=12, color=theme.GREY, right=True,
+               ui=True, alpha=alpha)
+
+    pills = [("CPU", _fmt(st["cpu_pct"], "%"),
+              theme.ramp((st["cpu_pct"] or 0) / 100.0)),
+             ("RAM", _fmt(st["ram_pct"], "%"),
+              theme.ramp((st["ram_pct"] or 0) / 100.0)),
+             ("GPU", _fmt(st["gpu_temp"], "°C"),
+              theme.ramp((st["gpu_temp"] or 0) / 90.0))]
+    px = clock_x - 24
+    for label, val, col in reversed(pills):
+        pw = theme.ui_font(13, bold=True).size(label)[0] + \
+             theme.ui_font(13, bold=True).size(val)[0] + 24
+        px -= pw + 10
+        theme.pill(surface, (px, y + 18), label, val, color=col, alpha=alpha)
+
     um, us = divmod(int(uptime_s), 60)
     uh, um = divmod(um, 60)
     theme.text(surface, f"{sysstats.location()}   UPTIME {uh:02d}:{um:02d}:{us:02d}",
-               (x + w - 8, y + 62), size=13, color=theme.FAINT_CYAN, right=True)
+               (px - 18, y + 24), size=12, color=theme.FAINT_CYAN, right=True,
+               ui=True, alpha=alpha)
+    # hairline under the bar
+    pygame.draw.line(surface, theme.FAINT_CYAN, (x + 16, y + h), (x + w - 16, y + h), 1)
 
 
-# --- left column: system vitals ---------------------------------------------
-def vitals(surface, rect, st):
+# --- left sidebar: COMM LOG chat bubbles ---------------------------------------
+def comm_log(surface, rect, history, alpha=255):
+    """`history` is a list of (who, text) tuples, oldest first. Bubbles render
+    bottom-up, newest at the bottom; user right-aligned grey, Jarvis left cyan."""
     x, y, w, h = rect
-    theme.text(surface, "SYSTEM VITALS", (x, y), size=16, color=theme.CYAN, bold=True)
-    rows = [
-        ("NEURAL CORE", st["cpu_pct"], "%", (st["cpu_pct"] or 0) / 100.0),
-        ("MEMORY", st["ram_pct"], "%", (st["ram_pct"] or 0) / 100.0),
-        ("LATENCY", st["latency_ms"], "ms", min((st["latency_ms"] or 0) / 3000.0, 1.0)),
-        ("SIGNAL", round(st["mic_level"] * 100), "%", st["mic_level"]),
-        ("THERMAL", st["gpu_temp"], "°C", min((st["gpu_temp"] or 0) / 90.0, 1.0)),
-        ("THROUGHPUT", round(st["tokens_per_sec"], 1), " tok/s",
-         min((st["tokens_per_sec"] or 0) / 80.0, 1.0)),
-    ]
-    by = y + 34
-    for label, val, suf, frac in rows:
-        theme.bar(surface, (x, by + 18, w, 16), frac, label=label, value=_fmt(val, suf))
-        by += 50
-    # VRAM line under the bars
-    if st["vram_total_mb"]:
-        theme.text(surface, f"VRAM {st['vram_used_mb']}/{st['vram_total_mb']} MB",
-                   (x, by + 4), size=14, color=theme.DIM_CYAN)
-    else:
-        theme.text(surface, "VRAM n/a", (x, by + 4), size=14, color=theme.FAINT_CYAN)
+    theme.panel(surface, rect, fill=theme.CARD_FILL_DARK, glow_border=True,
+                alpha=alpha)
+    theme.sweep_line(surface, rect, time.time(), speed=22.0)
+    theme.text(surface, "COMM LOG", (x + 14, y + 10), size=15, color=theme.CYAN,
+               bold=True, ui=True, alpha=alpha)
+    pygame.draw.line(surface, theme.FAINT_CYAN, (x + 14, y + 32),
+                     (x + w - 14, y + 32), 1)
+
+    f = theme.font(15)
+    max_bw = int(w * 0.78)
+    by = y + h - 14                                   # build upward from bottom
+    for idx, (who, txt) in enumerate(reversed(history)):
+        lines = theme.wrap(txt, f, max_bw - 24)
+        if not lines:                                 # empty/whitespace text
+            continue
+        bh = len(lines) * 19 + 14
+        bw = min(max_bw, max(f.size(l)[0] for l in lines) + 24)
+        by -= bh
+        if by < y + 44:
+            break
+        a = int(alpha * max(0.45, 1.0 - idx * 0.13))  # older = dimmer
+        if who == "user":
+            bx = x + w - 14 - bw
+            fill, border, tcol = (34, 40, 48, 165), theme.DARK_GREY, theme.WHITE
+        else:
+            bx = x + 14
+            fill, border, tcol = (0, 48, 62, 165), theme.DIM_CYAN, theme.CYAN_HI
+        theme.panel(surface, (bx, by, bw, bh), fill=fill, border=border,
+                    radius=10, alpha=a)
+        ty = by + 7
+        for l in lines:
+            s = f.render(l, True, tcol)
+            s.set_alpha(a)
+            surface.blit(s, (bx + 12, ty))
+            ty += 19
+        by -= 8                                       # gap between bubbles
 
 
-# --- left lower: telemetry log feed -----------------------------------------
-def telemetry(surface, rect, st):
+# --- left lower: telemetry feed -------------------------------------------------
+def telemetry(surface, rect, st, alpha=255):
     x, y, w, h = rect
-    theme.text(surface, "TELEMETRY", (x, y), size=16, color=theme.CYAN, bold=True)
-    theme.panel(surface, (x, y + 24, w, h - 24), fill=(0, 30, 38, 90))
-    lines = st["events"][-12:]
-    ly = y + h - 22
-    for i, line in enumerate(reversed(lines)):       # newest at bottom
-        alpha = max(60, 255 - i * 18)
-        surf = theme.font(13).render(line, True, theme.HUD_GREEN)
-        surf.set_alpha(alpha)
-        surface.blit(surf, (x + 8, ly))
-        ly -= 18
-        if ly < y + 30:
+    theme.panel(surface, rect, fill=theme.CARD_FILL_DARK, alpha=alpha)
+    theme.text(surface, "TELEMETRY", (x + 14, y + 8), size=13, color=theme.CYAN,
+               bold=True, ui=True, alpha=alpha)
+    lines = st["events"][-10:]
+    ly = y + h - 24
+    for i, line in enumerate(reversed(lines)):        # newest at bottom
+        a = int(min(alpha, max(60, 255 - i * 22)))
+        surf = theme.font(12).render(line, True, theme.HUD_GREEN)
+        surf.set_alpha(a)
+        surface.blit(surf, (x + 12, ly))
+        ly -= 17
+        if ly < y + 28:
             break
 
 
-# --- bottom-right: radar sweep ----------------------------------------------
-def radar(surface, rect, st, sweep_angle, blips):
+# --- right column: SYSTEM VITALS card -------------------------------------------
+def vitals(surface, rect, st, alpha=255):
     x, y, w, h = rect
-    r = min(w, h) // 2 - 6
-    cx, cy = x + w // 2, y + h // 2
-    theme.text(surface, "PROXIMITY", (x, y - 18), size=14, color=theme.DIM_CYAN)
-    for rr in range(1, 4):
-        pygame.draw.circle(surface, theme.GRID, (cx, cy), int(r * rr / 3), 1)
+    theme.panel(surface, rect, glow_border=True, alpha=alpha)
+    theme.sweep_line(surface, rect, time.time())
+    theme.text(surface, "SYSTEM VITALS", (x + 14, y + 10), size=15,
+               color=theme.CYAN, bold=True, ui=True, alpha=alpha)
+    pygame.draw.line(surface, theme.FAINT_CYAN, (x + 14, y + 32),
+                     (x + w - 14, y + 32), 1)
+
+    # four ring gauges across the top of the card (CPU / RAM / GPU load / temp)
+    rr = max(26, int(w * 0.082))
+    ry = y + 50 + rr
+    quarter = w // 4
+    gpu_util = st.get("gpu_util")
+    rings = [
+        ("CPU", (st["cpu_pct"] or 0) / 100.0, _fmt(st["cpu_pct"], "%")),
+        ("MEMORY", (st["ram_pct"] or 0) / 100.0, _fmt(st["ram_pct"], "%")),
+        ("GPU", (gpu_util or 0) / 100.0, _fmt(gpu_util, "%")),
+        ("THERMAL", min((st["gpu_temp"] or 0) / 90.0, 1.0), _fmt(st["gpu_temp"], "°")),
+    ]
+    for i, (lab, frac, val) in enumerate(rings):
+        theme.ring(surface, (x + quarter * i + quarter // 2, ry), rr, frac,
+                   label=lab, value=val, alpha=alpha)
+
+    # slim bars underneath: signal / throughput / latency / vram
+    bx, bw_ = x + 16, w - 32
+    by = ry + rr + 36
+    vram_frac = ((st["vram_used_mb"] or 0) / st["vram_total_mb"]) \
+        if st["vram_total_mb"] else 0.0
+    rows = [
+        ("SIGNAL", st["mic_level"], f"{round(st['mic_level'] * 100)}%", theme.CYAN),
+        ("THROUGHPUT", min((st["tokens_per_sec"] or 0) / 80.0, 1.0),
+         f"{round(st['tokens_per_sec'], 1)} tok/s", theme.CYAN),
+        ("LATENCY", min((st["latency_ms"] or 0) / 3000.0, 1.0),
+         _fmt(st["latency_ms"], "ms"), None),
+        ("VRAM", vram_frac,
+         f"{st['vram_used_mb']}/{st['vram_total_mb']} MB"
+         if st["vram_total_mb"] else "n/a", None),
+    ]
+    for lab, frac, val, col in rows:
+        theme.bar(surface, (bx, by + 16, bw_, 10), frac, label=lab, value=val,
+                  color=col, alpha=alpha)
+        by += 42
+
+    # temps + model lines at the card foot
+    cpu_t = st.get("cpu_temp")
+    gpu_t = st.get("gpu_temp")
+    temp_txt = (f"TEMPS  CPU {_fmt(cpu_t, '°C')}  ·  GPU {_fmt(gpu_t, '°C')}")
+    hot = (cpu_t or 0) > 85 or (gpu_t or 0) > 83
+    theme.text(surface, temp_txt, (x + 16, y + h - 42), size=12,
+               color=theme.RED if hot else theme.DIM_CYAN, ui=True, alpha=alpha)
+    model = st["model"] or "n/a"
+    theme.text(surface, f"CORE MODEL  {model}", (x + 16, y + h - 24), size=12,
+               color=theme.GREY, ui=True, alpha=alpha)
+
+
+# --- right lower: top processes (mini task manager) -------------------------------
+def processes(surface, rect, procs, alpha=255):
+    """`procs` is [(name, cpu_pct), ...] — top 5 by CPU, task-manager style."""
+    x, y, w, h = rect
+    theme.panel(surface, rect, fill=theme.CARD_FILL_DARK, alpha=alpha)
+    theme.sweep_line(surface, rect, time.time(), speed=18.0)
+    theme.text(surface, "PROCESSES", (x + 14, y + 8), size=13, color=theme.CYAN,
+               bold=True, ui=True, alpha=alpha)
+    if not procs:
+        theme.text(surface, "scanning...", (x + 14, y + 34), size=12,
+                   color=theme.FAINT_CYAN, ui=True, alpha=alpha)
+        return
+    row_y = y + 32
+    name_w = int(w * 0.46)
+    bar_x = x + 14 + name_w
+    bar_w = w - name_w - 76
+    for name, cpu in procs[:5]:
+        if row_y + 22 > y + h:
+            break
+        label = name if len(name) <= 22 else name[:21] + "…"
+        theme.text(surface, label, (x + 14, row_y), size=13, color=theme.WHITE,
+                   alpha=alpha)
+        theme.bar(surface, (bar_x, row_y + 4, max(20, bar_w), 8),
+                  min(1.0, cpu / 100.0), alpha=alpha)
+        theme.text(surface, f"{cpu:.1f}%", (x + w - 14, row_y), size=13,
+                   color=theme.CYAN, right=True, alpha=alpha)
+        row_y += 24
+
+
+# --- right lower: radar card ------------------------------------------------------
+def radar(surface, rect, st, sweep_angle, blips, alpha=255):
+    x, y, w, h = rect
+    theme.panel(surface, rect, fill=theme.CARD_FILL_DARK, glow_border=True,
+                alpha=alpha)
+    theme.text(surface, "PROXIMITY", (x + 14, y + 10), size=13, color=theme.CYAN,
+               bold=True, ui=True, alpha=alpha)
+    r = min(w, h - 36) // 2 - 14
+    cx, cy = x + w // 2, y + 24 + (h - 36) // 2
+    for rr_ in range(1, 4):
+        pygame.draw.circle(surface, theme.GRID, (cx, cy), int(r * rr_ / 3), 1)
     pygame.draw.line(surface, theme.GRID, (cx - r, cy), (cx + r, cy), 1)
     pygame.draw.line(surface, theme.GRID, (cx, cy - r), (cx, cy + r), 1)
-    # sweep wedge
-    ex = cx + r * math.cos(sweep_angle)
-    ey = cy + r * math.sin(sweep_angle)
-    pygame.draw.line(surface, theme.CYAN, (cx, cy), (ex, ey), 2)
-    # fading trail
-    for k in range(1, 14):
-        a = sweep_angle - k * 0.06
-        col = (0, 255, 255, max(0, 90 - k * 7))
-        s = pygame.Surface((w, h), pygame.SRCALPHA)
-        pygame.draw.line(s, col, (cx - x, cy - y),
-                         (cx - x + r * math.cos(a), cy - y + r * math.sin(a)), 2)
-        surface.blit(s, (x, y))
-    # blips (real voice events): each is (angle, dist0..1, life0..1)
+    # sweep + fading trail
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    for k in range(14):
+        a = sweep_angle - k * 0.055
+        aa = max(0, 110 - k * 8)
+        pygame.draw.line(s, (0, 240, 255, aa), (cx - x, cy - y),
+                         (cx - x + r * math.cos(a), cy - y + r * math.sin(a)),
+                         2 if k == 0 else 1)
+    # blips (real voice events): (angle, dist 0..1, life 0..1)
     for ang, dist, life in blips:
-        bx = cx + r * dist * math.cos(ang)
-        by = cy + r * dist * math.sin(ang)
-        alpha = max(0, min(255, int(220 * life)))     # clamp: life can dip <0 mid-fade
-        col = (0, 255, 255, alpha)
-        s = pygame.Surface((10, 10), pygame.SRCALPHA)
-        pygame.draw.circle(s, col, (5, 5), 4)
-        surface.blit(s, (bx - 5, by - 5))
+        bx = cx - x + r * dist * math.cos(ang)
+        by = cy - y + r * dist * math.sin(ang)
+        a = max(0, min(255, int(230 * life)))
+        pygame.draw.circle(s, (0, 240, 255, a), (int(bx), int(by)), 3)
+        pygame.draw.circle(s, (160, 255, 255, a // 3), (int(bx), int(by)), 6, 1)
+    s.set_alpha(alpha)
+    surface.blit(s, (x, y))
 
 
-# --- bottom-right lower: live waveform --------------------------------------
-def waveform(surface, rect, samples):
+# --- bottom dock: badge + mic + waveform + objective ------------------------------
+_STATE_COL = {
+    state_bus.IDLE: theme.DIM_CYAN,
+    state_bus.LISTENING: theme.CYAN,
+    state_bus.THINKING: theme.AMBER,
+    state_bus.SPEAKING: theme.CYAN_HI,
+}
+
+
+def dock(surface, rect, st, samples, now, alpha=255):
     x, y, w, h = rect
-    theme.panel(surface, rect, fill=(0, 25, 32, 80))
+    theme.panel(surface, rect, glow_border=True, radius=16, alpha=alpha)
+    state = st["state"]
+    col = _STATE_COL.get(state, theme.CYAN)
+
+    # left: state dot + badge
+    pulse = 0.5 + 0.5 * math.sin(now * 3.0)
+    dot_r = 6 + int(2 * pulse)
+    pygame.draw.circle(surface, col, (x + 28, y + h // 2), dot_r)
+    g = theme.glow_sprite(16, col, 70)
+    surface.blit(g, (x + 28 - 16, y + h // 2 - 16),
+                 special_flags=pygame.BLEND_ADD)
+    theme.text(surface, state_bus.badge_text(state), (x + 46, y + h // 2 - 10),
+               size=17, color=col, bold=True, ui=True, alpha=alpha)
+
+    # mic icon: circle + arcs, radius pulses with the live level
+    mic_x = x + int(w * 0.30)
+    mic_y = y + h // 2
+    lvl = st["mic_level"]
+    pygame.draw.circle(surface, col, (mic_x, mic_y), 5 + int(4 * lvl))
+    for i in range(1, 4):
+        a_r = 10 + i * 6 + int(6 * lvl)
+        arc_col = col if lvl * 3 >= i else theme.GRID
+        pygame.draw.arc(surface, arc_col,
+                        (mic_x - a_r, mic_y - a_r, a_r * 2, a_r * 2),
+                        -0.7, 0.7, 2)
+
+    # center: live waveform
+    wx = x + int(w * 0.36)
+    ww = int(w * 0.36)
     mid = y + h // 2
     n = len(samples)
-    if n < 2:
-        pygame.draw.line(surface, theme.FAINT_CYAN, (x, mid), (x + w, mid), 1)
-        return
-    step = w / (n - 1)
-    pts = [(x + i * step, mid - s * (h // 2 - 2)) for i, s in enumerate(samples)]
-    pygame.draw.lines(surface, theme.CYAN, False, pts, 1)
+    if n >= 2:
+        step = ww / (n - 1)
+        amp = h * 0.34
+        pts = [(wx + i * step, mid - s_ * amp) for i, s_ in enumerate(samples)]
+        pygame.draw.lines(surface, col, False, pts, 2)
+    else:
+        pygame.draw.line(surface, theme.FAINT_CYAN, (wx, mid), (wx + ww, mid), 1)
 
-
-# --- bottom center: primary objective + conversation -----------------------
-def objective(surface, rect, st):
-    x, y, w, h = rect
+    # right: objective slim bar
     obj = st.get("objective") or {"label": "STANDBY", "pct": 100}
     label, pct = obj.get("label", "STANDBY"), obj.get("pct", 100)
-    theme.text(surface, "PRIMARY OBJECTIVE", (x, y), size=14, color=theme.DIM_CYAN)
-    theme.bar(surface, (x, y + 22, w, 20), pct / 100.0, value=f"{pct}%")
-    theme.text(surface, label, (x + w // 2, y + 24), size=15, color=theme.WHITE,
-               center=True, bold=True)
+    ox = x + int(w * 0.76)
+    ow = int(w * 0.21)
+    theme.text(surface, "OBJECTIVE", (ox, y + 12), size=11, color=theme.GREY,
+               ui=True, alpha=alpha)
+    theme.text(surface, label, (ox, y + 26), size=13, color=theme.WHITE,
+               bold=True, ui=True, alpha=alpha)
+    theme.bar(surface, (ox, y + h - 22, ow, 8), pct / 100.0,
+              color=theme.CYAN, alpha=alpha)
+    theme.text(surface, f"{pct}%", (ox + ow + 6, y + h - 26), size=12,
+               color=theme.CYAN, alpha=alpha)
 
 
-def conversation(surface, rect, st, fade):
+# --- center conversation pop text (current turn, fading in) -----------------------
+def conversation(surface, rect, st, fade, alpha=255):
+    """Pop text for the CURRENT exchange only — shown while Jarvis is working
+    or speaking (plus a short linger handled by the caller via `fade`). The
+    permanent record lives in the COMM LOG; keeping this up forever made the
+    same exchange appear 'repeated' on screen."""
+    if st["state"] not in (state_bus.THINKING, state_bus.SPEAKING):
+        return
     x, y, w, h = rect
+    a = int(min(alpha, 255 * fade))
     if st["user_text"]:
-        s = theme.font(24).render(f"You:    {st['user_text']}", True, theme.DIM_CYAN)
-        s.set_alpha(int(255 * fade))
+        f = theme.ui_font(20)
+        s = f.render(st["user_text"], True, theme.GREY)
+        s.set_alpha(a)
         surface.blit(s, (x + w // 2 - s.get_width() // 2, y))
     if st["jarvis_text"]:
-        s = theme.font(24).render(f"Jarvis: {st['jarvis_text']}", True, theme.WHITE)
-        s.set_alpha(int(255 * fade))
-        surface.blit(s, (x + w // 2 - s.get_width() // 2, y + 32))
+        f = theme.ui_font(22, bold=True)
+        s = f.render(st["jarvis_text"], True, theme.CYAN_HI)
+        s.set_alpha(a)
+        surface.blit(s, (x + w // 2 - s.get_width() // 2, y + 30))
 
 
 def link_lost(surface, W, H):
-    theme.glow_text(surface, "LINK LOST", (W // 2, H // 2 - 20), size=40,
+    theme.glow_text(surface, "LINK LOST", (W // 2, H // 2 - 20), size=44,
                     color=theme.RED, glow=theme.RED, center=True)
-    theme.text(surface, "waiting for voice stack...", (W // 2, H // 2 + 28),
-               size=16, color=theme.AMBER, center=True)
+    theme.text(surface, "waiting for voice stack...", (W // 2, H // 2 + 30),
+               size=16, color=theme.AMBER, center=True, ui=True)

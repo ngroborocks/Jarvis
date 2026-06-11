@@ -1,20 +1,23 @@
 """
-The particle sphere — centerpiece of the HUD.
+The holographic core — centerpiece of the HUD (Phase 5 v3, "neutron star" pass).
 
-~N points on a unit sphere (even Fibonacci distribution), continuously rotated,
-projected to 2D. Behaviour is driven by the live state PLUS two real continuous
-signals from the state file: mic_level (0..1) and tokens_per_sec.
+Three nested systems, all driven by live state + two real continuous signals
+(mic_level 0..1 and tokens_per_sec):
 
-  idle       tight & calm, slow drift, gentle breathe.
+  NUCLEUS   dense white-hot center: layered additive bloom + a tight cluster of
+            bright particles, pulsing with the breathe cycle.
+  SHELLS    two counter-rotating Fibonacci particle shells (outer cyan, inner
+            hotter and faster) — the "sphere floating in air".
+  ORBITS    three tilted elliptical electron rings, each with a glowing dot
+            traveling along it (atom look). Ring tilt precesses slowly.
+
+  idle       calm drift, gentle breathe.
   listening  pulse/expand with REAL mic_level (louder = bigger).
-  thinking   turbulent/spiky — per-point jitter/noise; faster spin.
-  speaking   pulse with REAL TTS amplitude (also arrives as mic_level).
+  thinking   turbulent — per-point jitter, fast spin, orbits accelerate.
+  speaking   pulse with REAL TTS amplitude (arrives as mic_level).
 
-Rotation speed also scales with real tokens_per_sec during thinking/speaking, so
-a fast answer visibly spins faster. State parameters are eased (~0.3s) so the
-sphere never snaps between states.
-
-Concentric rotating ring outlines + a faint radial grid sit behind it.
+Rotation also scales with real tokens_per_sec during thinking/speaking, so a
+fast answer visibly spins faster. All parameters ease (~0.25s) between states.
 Imported only by the overlay process, so pygame at module top is fine.
 """
 
@@ -28,12 +31,12 @@ from ui import theme
 
 # Per-state targets: (spin rad/s, breathe speed, breathe amp, jitter px, brightness)
 _TARGET = {
-    state_bus.IDLE:      (0.22, 1.2, 0.035, 0.0, 0.55),
-    state_bus.LISTENING: (0.55, 3.0, 0.110, 0.0, 0.85),
-    state_bus.THINKING:  (1.20, 5.0, 0.060, 6.0, 0.85),
-    state_bus.SPEAKING:  (0.80, 6.0, 0.130, 1.5, 1.00),
+    state_bus.IDLE:      (0.45, 1.2, 0.040, 0.0, 0.60),
+    state_bus.LISTENING: (0.95, 3.0, 0.110, 0.0, 0.90),
+    state_bus.THINKING:  (2.00, 5.0, 0.060, 7.0, 0.95),
+    state_bus.SPEAKING:  (1.40, 6.0, 0.130, 1.5, 1.00),
 }
-_EASE = 6.0          # higher = snappier easing toward the target (~0.3s settle)
+_EASE = 7.0          # higher = snappier easing toward the target (~0.25s settle)
 
 
 def _fibonacci_sphere(n: int):
@@ -49,22 +52,39 @@ def _fibonacci_sphere(n: int):
 
 class ParticleSphere:
     def __init__(self, count: int = 2000, radius: int = 200):
-        self.points = _fibonacci_sphere(count)
-        # static per-point phase so jitter looks organic, not uniform
-        self.phase = [random.random() * math.tau for _ in range(count)]
+        # outer shell gets ~70% of the particle budget, inner shell ~25%,
+        # nucleus cluster ~5%
+        n_outer = max(60, int(count * 0.70))
+        n_inner = max(30, int(count * 0.25))
+        n_core = max(16, int(count * 0.05))
+        self.outer = _fibonacci_sphere(n_outer)
+        self.inner = _fibonacci_sphere(n_inner)
+        # nucleus: random points inside a small ball (denser toward center)
+        self.core = []
+        for _ in range(n_core):
+            v = (random.gauss(0, 0.45), random.gauss(0, 0.45), random.gauss(0, 0.45))
+            m = max(1e-6, math.hypot(*v))
+            r = min(1.0, abs(random.gauss(0, 0.5)))
+            self.core.append((v[0] / m * r, v[1] / m * r, v[2] / m * r))
+        self.phase = [random.random() * math.tau for _ in range(n_outer)]
         self.base_radius = radius
         self.ay = self.ax = 0.0
         self.t = 0.0
-        self.ring_a = [0.0, 1.0, 2.0]
+        # electron orbit rings: (tilt offset, eccentricity, dot phase)
+        self.orbits = [(0.0, 0.36, 0.0), (math.tau / 3, 0.30, 2.1),
+                       (2 * math.tau / 3, 0.42, 4.2)]
+        self.orbit_a = 0.0                 # shared orbital sweep angle
+        self.precess = 0.0                 # slow tilt precession
         # eased live parameters
         self.spin = self.breathe_spd = self.breathe_amp = self.jitter = 0.0
-        self.bright = 0.55
+        self.bright = 0.6
+        self._mic = 0.0
 
     def _ease_toward(self, state, tokens_per_sec, dt):
         spin, bspd, bamp, jit, br = _TARGET.get(state, _TARGET[state_bus.IDLE])
         # token throughput speeds up the spin during active states
         if state in (state_bus.THINKING, state_bus.SPEAKING) and tokens_per_sec:
-            spin += min(tokens_per_sec / 40.0, 1.5)
+            spin += min(tokens_per_sec / 30.0, 2.0)
         k = min(1.0, _EASE * dt)
         self.spin += (spin - self.spin) * k
         self.breathe_spd += (bspd - self.breathe_spd) * k
@@ -77,24 +97,34 @@ class ParticleSphere:
         self.ay += self.spin * dt
         self.ax += self.spin * 0.35 * dt
         self.t += self.breathe_spd * dt
-        for i in range(len(self.ring_a)):
-            self.ring_a[i] += (0.3 + 0.2 * i) * dt
+        self.orbit_a += (1.6 + self.spin * 1.2) * dt     # electrons outrun the shell
+        self.precess += 0.18 * dt
         self._mic = max(0.0, min(1.0, mic_level))
 
+    # ------------------------------------------------------------------ draw --
     def draw(self, surface, center, state):
         cx, cy = center
-        # live radius: base breathe + mic-driven expansion during listen/speak
         breathe = 1.0 + self.breathe_amp * math.sin(self.t)
         mic_boost = 1.0 + 0.35 * self._mic if state in (
             state_bus.LISTENING, state_bus.SPEAKING) else 1.0
         radius = self.base_radius * breathe * mic_boost
 
         self._draw_back_grid(surface, center, radius)
+        self._draw_halo(surface, center, radius)         # under the particles
+        self._draw_shell(surface, center, self.outer, radius,
+                         self.ay, self.ax, hot=False)
+        self._draw_shell(surface, center, self.inner, radius * 0.55,
+                         -self.ay * 1.5, -self.ax * 1.2, hot=True)
+        self._draw_nucleus(surface, center, radius)
+        self._draw_orbits(surface, center, radius)
 
-        cosy, siny = math.cos(self.ay), math.sin(self.ay)
-        cosx, sinx = math.cos(self.ax), math.sin(self.ax)
+    def _draw_shell(self, surface, center, points, radius, ay, ax, hot):
+        cx, cy = center
+        cosy, siny = math.cos(ay), math.sin(ay)
+        cosx, sinx = math.cos(ax), math.sin(ax)
         jit = self.jitter
-        for idx, (x, y, z) in enumerate(self.points):
+        n_phase = len(self.phase)
+        for idx, (x, y, z) in enumerate(points):
             x1 = x * cosy + z * siny
             z1 = -x * siny + z * cosy
             y1 = y * cosx - z1 * sinx
@@ -103,36 +133,87 @@ class ParticleSphere:
             px = cx + x1 * radius
             py = cy + y1 * radius
             if jit > 0.2:
-                j = jit * (0.5 + 0.5 * math.sin(self.t * 2.0 + self.phase[idx]))
-                px += (self.phase[idx] - math.pi) / math.pi * j
-                py += math.sin(self.phase[idx] * 3.0) * j
+                ph = self.phase[idx % n_phase]
+                j = jit * (0.5 + 0.5 * math.sin(self.t * 2.0 + ph))
+                px += (ph - math.pi) / math.pi * j
+                py += math.sin(ph * 3.0) * j
             shade = max(0.0, min(1.0, depth * self.bright))
-            col = (int(0 * shade), int(255 * shade), int(255 * shade))
+            if hot:
+                # inner shell runs hotter: white-cyan throughout
+                col = (int(150 * shade), int(255 * shade), int(255 * shade))
+            elif depth > 0.80:
+                blend = (depth - 0.80) / 0.20
+                col = (int(170 * blend * shade), int(255 * shade), int(255 * shade))
+            else:
+                col = (0, int(235 * shade), int(255 * shade))
             size = max(1, int(2.4 * depth))
             pygame.draw.circle(surface, col, (int(px), int(py)), size)
 
-        self._draw_rings(surface, center, radius)
-        self._draw_core_glow(surface, center, radius)
+    def _draw_nucleus(self, surface, center, radius):
+        cx, cy = center
+        q = lambda v, step: max(8, int(v // step * step))
+        # tight white-hot core bloom (two cached additive sprites)
+        core = theme.glow_sprite(q(radius * 0.30, 8), (190, 255, 255),
+                                 q(130 * self.bright, 5))
+        cw = core.get_width() // 2
+        surface.blit(core, (cx - cw, cy - cw), special_flags=pygame.BLEND_ADD)
+        inner = theme.glow_sprite(q(radius * 0.12, 4), (255, 255, 255),
+                                  q(170 * self.bright, 5))
+        iw = inner.get_width() // 2
+        surface.blit(inner, (cx - iw, cy - iw), special_flags=pygame.BLEND_ADD)
+        # nucleus particle cluster, shimmering
+        nr = radius * 0.22
+        for i, (x, y, z) in enumerate(self.core):
+            tw = 0.6 + 0.4 * math.sin(self.t * 3.0 + i * 1.7)
+            v = int(255 * min(1.0, self.bright * tw))
+            px = cx + x * nr
+            py = cy + y * nr
+            pygame.draw.circle(surface, (v, v, v), (int(px), int(py)), 1)
+
+    def _draw_orbits(self, surface, center, radius):
+        """Three tilted elliptical electron paths with a traveling glow dot each.
+        Dots and paths computed analytically — no per-frame surface rotation."""
+        cx, cy = center
+        for k, (tilt0, ecc, dot_phase) in enumerate(self.orbits):
+            tilt = tilt0 + self.precess * (1 if k % 2 else -1)
+            a = radius * (1.30 + 0.14 * k)               # semi-major
+            b = a * ecc                                   # semi-minor (tilted disc)
+            ct, st_ = math.cos(tilt), math.sin(tilt)
+            # path: polyline around the ellipse, alpha-faded
+            pts = []
+            for i in range(49):
+                t = math.tau * i / 48
+                ex, ey = a * math.cos(t), b * math.sin(t)
+                pts.append((cx + ex * ct - ey * st_, cy + ex * st_ + ey * ct))
+            pygame.draw.aalines(surface, (0, 110, 130), True, pts)
+            # electron dot + short comet trail
+            base = self.orbit_a * (1.0 + 0.21 * k) + dot_phase
+            for j in range(5):                            # j=0 head, then trail
+                t = base - j * 0.10
+                ex, ey = a * math.cos(t), b * math.sin(t)
+                dx = cx + ex * ct - ey * st_
+                dy = cy + ex * st_ + ey * ct
+                if j == 0:
+                    g = theme.glow_sprite(10, (170, 255, 255), 120)
+                    surface.blit(g, (int(dx) - 10, int(dy) - 10),
+                                 special_flags=pygame.BLEND_ADD)
+                    pygame.draw.circle(surface, (235, 255, 255),
+                                       (int(dx), int(dy)), 3)
+                else:
+                    v = max(40, 160 - j * 35)
+                    pygame.draw.circle(surface, (0, v, int(v * 1.15)),
+                                       (int(dx), int(dy)), max(1, 3 - j))
+
+    def _draw_halo(self, surface, center, radius):
+        """Wide soft cyan corona behind everything (cached, quantized)."""
+        cx, cy = center
+        q = lambda v, step: max(8, int(v // step * step))
+        halo = theme.glow_sprite(q(radius * 1.05, 12), (0, 235, 255),
+                                 q(55 * self.bright, 5))
+        hw = halo.get_width() // 2
+        surface.blit(halo, (cx - hw, cy - hw), special_flags=pygame.BLEND_ADD)
 
     def _draw_back_grid(self, surface, center, radius):
         cx, cy = center
-        for rr in range(1, 5):
+        for rr in range(1, 4):
             pygame.draw.circle(surface, theme.GRID, (cx, cy), int(radius * rr / 3), 1)
-
-    def _draw_rings(self, surface, center, radius):
-        cx, cy = center
-        for i, a in enumerate(self.ring_a):
-            rr = radius * (1.25 + 0.18 * i)
-            rect = pygame.Rect(0, 0, int(rr * 2), int(rr * 2 * (0.32 + 0.12 * i)))
-            rect.center = (cx, cy)
-            ring = pygame.Surface((rect.w + 4, rect.h + 4), pygame.SRCALPHA)
-            pygame.draw.ellipse(ring, (0, 180, 200, 90), (2, 2, rect.w, rect.h), 1)
-            rot = pygame.transform.rotate(ring, math.degrees(a) * (1 if i % 2 else -1))
-            surface.blit(rot, rot.get_rect(center=(cx, cy)))
-
-    def _draw_core_glow(self, surface, center, radius):
-        cx, cy = center
-        gr = int(radius * 0.55)
-        glow = pygame.Surface((gr * 2, gr * 2), pygame.SRCALPHA)
-        pygame.draw.circle(glow, (0, 255, 255, int(45 * self.bright)), (gr, gr), gr)
-        surface.blit(glow, (cx - gr, cy - gr))
