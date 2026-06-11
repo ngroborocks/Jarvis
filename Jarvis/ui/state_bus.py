@@ -22,7 +22,10 @@ import threading
 import time
 from collections import deque
 
-STATE_FILE = os.path.join(tempfile.gettempdir(), "jarvis_state.json")
+# Phase 8 knob: when the voice stack runs inside a VM, point JARVIS_STATE_FILE
+# at a path on the host-shared folder so the host-side overlay can read it.
+STATE_FILE = os.getenv("JARVIS_STATE_FILE") or os.path.join(
+    tempfile.gettempdir(), "jarvis_state.json")
 
 # Canonical pipeline states.
 IDLE = "idle"

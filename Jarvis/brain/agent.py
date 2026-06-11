@@ -123,8 +123,30 @@ def _schemas(search_ok: bool) -> list[dict]:
     return out
 
 
-def _execute(name: str, args: dict, search_ok: bool = False) -> str:
+def _sanitize_url(url: str, user_text: str) -> str:
+    """Anti-rickroll: the model may only open a URL whose domain the USER
+    actually mentioned (or a known site). A hallucinated link — famously
+    youtube.com/dQw4w9WgXcQ for 'open a new page' — becomes a blank tab."""
+    u = (url or "").strip()
+    if not u or u == "about:blank":
+        return ""
+    t = user_text.lower()
+    host = re.sub(r"^https?://(www\.)?", "", u.lower()).split("/")[0]
+    base = host.split(".")[0]
+    if base and (base in t or host in t):
+        return u
+    # bare site names ("youtube") are fine if the user said them
+    if "://" not in u and "." not in u and u.lower() in t:
+        return u
+    print(f"[agent] dropped un-requested url {u!r} (not in user text)")
+    return ""
+
+
+def _execute(name: str, args: dict, search_ok: bool = False,
+             user_text: str = "") -> str:
     """Run one requested tool through the registry (gates intact)."""
+    if name == "browser_tab" and isinstance(args, dict):
+        args = {"url": _sanitize_url(str(args.get("url") or ""), user_text)}
     # Gated search tools: executable ONLY on a search-intent turn (rule #6).
     if name in _SEARCH_TOOLS:
         if not search_ok:
@@ -153,6 +175,14 @@ def _execute(name: str, args: dict, search_ok: bool = False) -> str:
                 value = next(iter(args.values()))      # model used a wrong key
             value = str(value).strip() if value else ""
             if value:
+                if name == "window_close":
+                    # Risky -> stage behind the confirm gate; the question
+                    # becomes the tool result, and the user's next "yes"
+                    # resolves it in the voice loop.
+                    from tools import confirm
+                    return confirm.stage(
+                        f"Closing the {value} window",
+                        lambda v=value: str(registry.run("window_close", v)))
                 return str(registry.run(name, value))
             if name == "browser_tab":
                 return str(registry.run(name))
@@ -240,7 +270,8 @@ def respond(user_text: str) -> str:
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {}
-            result = _execute(name, args, search_ok=search_ok)
+            result = _execute(name, args, search_ok=search_ok,
+                              user_text=user_text)
             print(f"[agent] {name}({args}) -> {result[:70]}")
             try:
                 from ui import state_bus

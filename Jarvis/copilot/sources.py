@@ -146,16 +146,26 @@ def _jobs() -> dict:
 
 @source("calendar")
 def _calendar() -> dict:
-    if not os.getenv("GOOGLE_CALENDAR_CREDENTIALS"):
-        return _na("calendar not connected")
-    return _na("calendar credentials set but integration not built yet")
+    try:
+        from copilot import google_workspace as gw
+        if not gw.connected():
+            return _na("calendar not connected")
+        return {"connected": True, "summary": gw.calendar_today(),
+                "details": [], "alerts": []}
+    except Exception as e:
+        return _na(f"calendar unavailable ({e})")
 
 
 @source("email")
 def _email() -> dict:
-    if not os.getenv("GOOGLE_CALENDAR_CREDENTIALS"):
-        return _na("email not connected")
-    return _na("email credentials set but integration not built yet")
+    try:
+        from copilot import google_workspace as gw
+        if not gw.connected():
+            return _na("email not connected")
+        return {"connected": True, "summary": gw.email_summary(),
+                "details": [], "alerts": []}
+    except Exception as e:
+        return _na(f"email unavailable ({e})")
 
 
 @source("spotify")

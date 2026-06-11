@@ -89,6 +89,19 @@ _LEARN_RESUME_TRIGGERS = ("resume learning", "continue learning",
 _LEARN_PAUSE_TRIGGERS = ("pause learning", "pause your study", "stop learning",
                          "stop studying")
 
+# Typing into apps (Phase 4C input injection — keyword-only on purpose; the
+# tool-calling model is NOT given this). "type <text> in/into <window>".
+_TYPE_RE = re.compile(r"^type (?P<text>.+?) (?:in|into) (?:the )?(?P<win>.+)$",
+                      re.I)
+
+# Gmail / Calendar (Phase 7 keyed integration, read-only).
+_CALENDAR_TRIGGERS = ("what's on my calendar", "what is on my calendar",
+                      "my calendar today", "any meetings", "my schedule today",
+                      "check my calendar")
+_EMAIL_TRIGGERS = ("check my email", "check my mail", "read my email",
+                   "any new email", "any new mail", "unread email",
+                   "check my inbox")
+
 # Multitask visibility: status of background Claude jobs + learning runs.
 _JOBSTATUS_TRIGGERS = ("what are you working on", "job status", "task status",
                        "how are the jobs", "what's running", "what is running")
@@ -113,7 +126,8 @@ _WINDOW_LIST_TRIGGERS = ("what windows are open", "list windows",
 # routine chain, and the OBS stream routines.
 _DESKTOP_OPEN_SKIP = ("my ", "the file", "valorant", "stream")
 _TAB_RE = re.compile(
-    r"^(?:a |an |another )?(?:new )?(?:chrome |browser |edge |opera )?tab"
+    r"^(?:a |an |another )?(?:new )?(?:chrome |browser |edge |opera )?"
+    r"(?:tab|page|window|web page)"
     r"(?: in (?:chrome|edge|opera|the browser))?$")
 
 
@@ -286,14 +300,22 @@ def _do_handoff(project_name: str, on_done) -> str:
         assert_safe_workdir(str(found_dir))
     except PermissionError:
         return "That project is inside my own folder, sir. I won't dispatch there."
-    import os
-    from agents import config as agent_config
-    original = agent_config.CLAUDE_WORKDIR
-    agent_config.CLAUDE_WORKDIR = str(found_dir)
-    reply = agent_dispatch.dispatch(
-        f"Review and improve the project in the current directory.", on_done)
-    agent_config.CLAUDE_WORKDIR = original
-    return reply
+
+    def _fire(found=found_dir) -> str:
+        from agents import config as agent_config
+        original = agent_config.CLAUDE_WORKDIR
+        agent_config.CLAUDE_WORKDIR = str(found)
+        try:
+            return agent_dispatch.dispatch(
+                "Review and improve the project in the current directory.",
+                on_done)
+        finally:
+            agent_config.CLAUDE_WORKDIR = original
+
+    # Spends agent budget on a real Claude job -> confirm gate.
+    from tools import confirm
+    return confirm.stage(
+        f"Dispatching a Claude agent on {found_dir.name} (uses budget)", _fire)
 
 
 def _do_file_op(op: str, arg: str) -> str:
@@ -356,14 +378,55 @@ def _turn_error_reply(e: Exception) -> str:
     return f"Something went wrong with that one, sir. ({type(e).__name__})"
 
 
+# Barge-in: interrupt Jarvis by talking over it. The wake recorder is muted
+# during TTS (rule #5), but the SEPARATE mic-level stream (audio_level.py)
+# still hears the room — sustained voice above the threshold fires STOP, which
+# every TTS playback loop polls. Tune/disable in .env:
+#   JARVIS_BARGE_IN=on|off   JARVIS_BARGE_THRESH=0.55   JARVIS_BARGE_HOLD=0.4
+_BARGE_IN = os.getenv("JARVIS_BARGE_IN", "on").strip().lower() in (
+    "on", "1", "true", "yes")
+_BARGE_THRESH = float(os.getenv("JARVIS_BARGE_THRESH", "0.55"))
+_BARGE_HOLD_S = float(os.getenv("JARVIS_BARGE_HOLD", "0.4"))
+_mic_monitor = None                  # set by _start_mic_publisher
+
+
+def _start_barge_watch():
+    """Watch the room while TTS plays; STOP on sustained voice. Returns a
+    stop-event for the watcher (None if barge-in is unavailable)."""
+    if not _BARGE_IN or _mic_monitor is None:
+        return None
+    done = threading.Event()
+
+    def _watch():
+        hot = 0.0
+        while not done.is_set():
+            try:
+                lvl = _mic_monitor.level() or 0.0
+            except Exception:
+                return
+            hot = hot + 0.05 if lvl >= _BARGE_THRESH else 0.0
+            if hot >= _BARGE_HOLD_S:
+                print("[barge-in] voice detected — interrupting")
+                state_bus.event("barge-in interrupt")
+                STOP.set()
+                return
+            time.sleep(0.05)
+
+    threading.Thread(target=_watch, daemon=True, name="barge-in").start()
+    return done
+
+
 def _say(speak, recorder, text: str) -> None:
     """Speak with the mic muted (rule #5), serialized against other speech."""
     with _speak_lock:
         state_bus.publish(state_bus.SPEAKING, jarvis_text=text)
         recorder.set_microphone(False)
+        barge = _start_barge_watch()
         try:
             speak(text)
         finally:
+            if barge is not None:
+                barge.set()
             recorder.set_microphone(True)
 
 
@@ -383,12 +446,14 @@ def _start_mic_publisher(recorder) -> None:
     if no live level source is available it simply publishes nothing. Never
     touches the voice pipeline.
     """
+    global _mic_monitor
     try:
         from voice.audio_level import MicLevelMonitor
         monitor = MicLevelMonitor(recorder)
         monitor.start()
         if not monitor.available():
             return                              # cosmetic fallback; nothing to do
+        _mic_monitor = monitor                  # shared with barge-in watcher
 
         def _pump():
             while True:
@@ -447,6 +512,20 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # taught rules), then the LLM as the fallback. routines.handle returns
             # None when the utterance isn't a routine, so normal turns fall through.
             try:
+                # Confirm gate: a staged risky action intercepts the very next
+                # utterance (yes -> run, no -> cancel, unrelated -> dropped).
+                from tools import confirm
+                if confirm.pending():
+                    resolved = confirm.resolve(user_text)
+                    if resolved is not None:
+                        print(f"Jarvis: {resolved}")
+                        state_bus.event("confirm-gate resolved")
+                        _say(speak, recorder, resolved)
+                        if STOP.is_set():
+                            break
+                        state_bus.publish(state_bus.LISTENING)
+                        user_text = listen_for_followup(recorder, FOLLOW_UP_TIMEOUT)
+                        continue
                 t_low = user_text.strip().lower()
                 ai_req = _ai_provider_request(user_text)
                 search_query = _websearch_query(user_text)
@@ -464,6 +543,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_learn_pause = any(t in t_low for t in _LEARN_PAUSE_TRIGGERS)
                 is_briefing = any(t in t_low for t in _BRIEFING_TRIGGERS)
                 is_jobstatus = any(t in t_low for t in _JOBSTATUS_TRIGGERS)
+                is_calendar = any(t in t_low for t in _CALENDAR_TRIGGERS)
+                is_email = any(t in t_low for t in _EMAIL_TRIGGERS)
+                type_req = _TYPE_RE.match(user_text.strip().rstrip(".!?"))
                 desktop_req = _desktop_intent(user_text)
                 is_special = (_is_dispatch(user_text) or _is_reload(user_text)
                               or ai_req is not None or search_query is not None
@@ -474,6 +556,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
                               or is_learn_pause or is_briefing or is_jobstatus
+                              or is_calendar or is_email
+                              or type_req is not None
                               or desktop_req is not None)
                 routine_reply = None if is_special else routines.handle(user_text)
                 if datetime_reply is not None:
@@ -482,6 +566,19 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     from copilot import briefing as copilot_briefing
                     state_bus.event("briefing requested")
                     reply = copilot_briefing.briefing()
+                elif type_req is not None:
+                    txt, win = type_req.group("text"), type_req.group("win")
+                    state_bus.event(f"inject: type into {win[:20]}")
+                    try:
+                        reply = registry.run("inject_type", win, txt)
+                    except registry.ToolError as e:
+                        reply = f"I couldn't type there, sir. ({e})"
+                elif is_calendar:
+                    from copilot import google_workspace as gw
+                    reply = gw.calendar_today()
+                elif is_email:
+                    from copilot import google_workspace as gw
+                    reply = gw.email_summary()
                 elif is_jobstatus:
                     parts = [agent_dispatch.status_text()]
                     try:
@@ -531,8 +628,15 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     tool, arg = desktop_req
                     state_bus.event(f"desktop: {tool} {arg[:24]}")
                     try:
-                        reply = (registry.run(tool) if not arg
-                                 else registry.run(tool, arg))
+                        if tool == "window_close":
+                            # Risky (can lose unsaved work) -> confirm gate.
+                            from tools import confirm
+                            reply = confirm.stage(
+                                f"Closing the {arg} window",
+                                lambda a=arg: registry.run("window_close", a))
+                        else:
+                            reply = (registry.run(tool) if not arg
+                                     else registry.run(tool, arg))
                     except registry.ToolError as e:
                         reply = f"I couldn't do that, sir. ({e})"
                 elif is_screen_describe:
