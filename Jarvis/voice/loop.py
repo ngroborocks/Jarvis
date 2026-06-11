@@ -894,6 +894,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             except Exception:
                 lane = "error"
 
+            # One-line turn diagnostic: which subsystem handled the utterance.
+            # When "X didn't work", this line is the first thing to check.
+            print(f"[turn] lane={lane}  heard={user_text[:60]!r}")
             print(f"Jarvis: {reply}")
             if reply:
                 state_bus.event(f"reply: {reply[:40]}")

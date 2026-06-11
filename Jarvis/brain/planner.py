@@ -80,9 +80,22 @@ def execute(steps: list[dict]) -> str:
                 done_bits.append(registry.run("app_open",
                                               str(step.get("target", ""))))
             elif action == "site_search":
-                done_bits.append(registry.run(
-                    "web_search_site", str(step.get("site", "google")),
-                    str(step.get("query", ""))))
+                site = str(step.get("site", "google"))
+                query = str(step.get("query", ""))
+                try:
+                    done_bits.append(registry.run("web_search_site",
+                                                  site, query))
+                except registry.ToolError as e:
+                    # Playwright down? SOMETHING must still visibly happen:
+                    # open the search in the default browser instead (the
+                    # follow-up click_first can't work there — say so).
+                    print(f"[planner] web driver failed ({e}) — falling back "
+                          f"to a plain browser tab")
+                    done_bits.append(registry.run("browser_tab",
+                                                  f"{site} {query}"))
+                    done_bits.append("(no scripted control in fallback — "
+                                     "couldn't auto-click the result)")
+                    break
             elif action == "click_first":
                 done_bits.append(registry.run("web_click_first"))
             elif action == "app":

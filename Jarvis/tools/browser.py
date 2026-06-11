@@ -40,21 +40,34 @@ def _ensure_page():
         from playwright.sync_api import sync_playwright
     except ImportError as e:
         raise registry.ToolError("playwright-not-installed") from e
+    def _launch():
+        try:
+            # channel="chrome" drives Neil's INSTALLED Chrome — no separate
+            # Chromium download. Falls back to bundled chromium if absent.
+            return _pw.chromium.launch_persistent_context(
+                user_data_dir=config.BROWSER_PROFILE_DIR,
+                channel="chrome", headless=config.BROWSER_HEADLESS)
+        except Exception:
+            return _pw.chromium.launch_persistent_context(
+                user_data_dir=config.BROWSER_PROFILE_DIR,
+                headless=config.BROWSER_HEADLESS)
+
     try:
         _pw = sync_playwright().start()
-        # channel="chrome" drives Neil's INSTALLED Chrome — no separate
-        # Chromium download needed. Falls back to bundled chromium if absent.
         try:
-            _context = _pw.chromium.launch_persistent_context(
-                user_data_dir=config.BROWSER_PROFILE_DIR,
-                channel="chrome",
-                headless=config.BROWSER_HEADLESS,
-            )
+            _context = _launch()
         except Exception:
-            _context = _pw.chromium.launch_persistent_context(
-                user_data_dir=config.BROWSER_PROFILE_DIR,
-                headless=config.BROWSER_HEADLESS,
-            )
+            # A crashed previous session can leave Chrome's Singleton* lock
+            # files in the profile — launch fails until they're cleared.
+            import glob as _glob
+            import os as _os
+            for f in _glob.glob(_os.path.join(
+                    config.BROWSER_PROFILE_DIR, "Singleton*")):
+                try:
+                    _os.remove(f)
+                except OSError:
+                    pass
+            _context = _launch()
         _page = _context.pages[0] if _context.pages else _context.new_page()
     except Exception as e:
         raise registry.ToolError(f"browser launch failed: {e}") from e
