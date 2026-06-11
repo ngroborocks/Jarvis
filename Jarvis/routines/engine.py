@@ -39,6 +39,29 @@ _RE_DELETE = re.compile(
     r"^(?:forget|delete|remove) routine (?P<name>.+)$", re.I)
 _RE_LIST = re.compile(
     r"^(?:list routines|what routines do you have)\b", re.I)
+# Skill teaching with real ACTIONS (Phase 4D): the action phrase is parsed by
+# the same desktop-intent grammar the live voice path uses, so anything Jarvis
+# can do directly ("open chrome", "minimize spotify") can be taught into a
+# routine. Tried only after the say-based rules fail.
+_RE_WHEN_DO = re.compile(r"^when (?P<trigger>.+?),?\s+(?P<act>(?:open|launch|"
+                         r"minimize|maximize|restore|unminimize|close|focus|"
+                         r"switch to|pull up) .+)$", re.I)
+_RE_ADD_DO = re.compile(r"^add to (?P<name>.+?),?\s+(?:do|also) (?P<act>.+)$",
+                        re.I)
+
+
+def _action_from_phrase(act: str) -> dict | None:
+    """Translate an action phrase into a stored tool action via the live
+    desktop-intent parser (lazy imports — both modules are already loaded at
+    runtime, so no import cycle)."""
+    from voice.loop import _desktop_intent
+    intent = _desktop_intent(act)
+    if intent is None:
+        return None
+    tool, arg = intent
+    from brain.agent import _ARG_NAME
+    arg_name = _ARG_NAME.get(tool)
+    return {"tool": tool, "args": ({arg_name: arg} if arg_name and arg else {})}
 
 
 def _norm_trigger(trigger: str) -> str:
@@ -102,6 +125,28 @@ def _teach(text: str) -> str | None:
         name = _slug(trigger)
         store.upsert(name, trigger, [{"tool": "say", "args": {"text": msg}}])
         return f"Done, sir. I'll respond when you say {trigger}."
+
+    # Action-teaching forms (after say-forms so "say" keeps its meaning).
+    m = _RE_ADD_DO.match(t)
+    if m:
+        action = _action_from_phrase(m.group("act").strip().rstrip("."))
+        if action is None:
+            return ("I didn't understand that action, sir. Try something "
+                    "like: add to game time, do open chrome.")
+        name = m.group("name").strip()
+        ok = store.add_action(name, action)
+        return (f"Added that to the {name} routine, sir." if ok
+                else f"I don't have a routine called {name}, sir.")
+
+    m = _RE_WHEN_DO.match(t)
+    if m:
+        action = _action_from_phrase(m.group("act").strip().rstrip("."))
+        if action is not None:
+            trigger = _norm_trigger(m.group("trigger"))
+            name = _slug(trigger)
+            store.upsert(name, trigger, [action])
+            return (f"Learned, sir. When you say {trigger}, I'll "
+                    f"{m.group('act').strip().rstrip('.')}.")
 
     return None
 

@@ -20,8 +20,11 @@ Phase 2: a "Claude, ..." turn dispatches a headless Claude Code job (non-blockin
 announces the result later via the on_done callback (speak + desktop/phone notify).
 """
 
+import os
+import re
 import threading
 import time
+import traceback
 
 from state import STOP
 from brain import llm
@@ -72,6 +75,76 @@ _INBOX_TRIGGERS = (
 _INDEX_REFRESH_TRIGGERS = ("refresh your file index", "refresh the file index",
                             "rebuild your file index")
 
+# Deep Learning Mode triggers (Phase 6). "learn" alone is too greedy — only the
+# explicit forms below start a multi-hour background research run.
+_LEARN_PREFIXES = ("learn everything about", "learn all about", "learn about",
+                   "study up on", "study")
+_KNOW_PREFIXES = ("what do you know about", "do you know about",
+                  "what have you learned about", "what do you know on")
+_LEARN_PROGRESS_TRIGGERS = ("learning progress", "research progress",
+                            "study progress", "how is the learning",
+                            "how's the learning", "how is the studying")
+_LEARN_RESUME_TRIGGERS = ("resume learning", "continue learning",
+                          "resume your study", "resume studying")
+_LEARN_PAUSE_TRIGGERS = ("pause learning", "pause your study", "stop learning",
+                         "stop studying")
+
+# Multitask visibility: status of background Claude jobs + learning runs.
+_JOBSTATUS_TRIGGERS = ("what are you working on", "job status", "task status",
+                       "how are the jobs", "what's running", "what is running")
+
+# Co-pilot briefing triggers (Phase 7).
+_BRIEFING_TRIGGERS = ("how's everything", "how is everything", "daily briefing",
+                      "morning briefing", "status report", "give me a briefing",
+                      "how are things", "how's our app doing", "sitrep")
+
+# Desktop control (Phase 4D): real window management + app/site opening.
+_WINDOW_VERBS = (
+    ("unminimize ", "window_restore"), ("un-minimize ", "window_restore"),
+    ("restore ", "window_restore"), ("bring back ", "window_restore"),
+    ("minimize ", "window_minimize"), ("maximize ", "window_maximize"),
+    ("switch to ", "window_focus"), ("focus ", "window_focus"),
+    ("pull up ", "window_focus"), ("close ", "window_close"),
+)
+_WINDOW_LIST_TRIGGERS = ("what windows are open", "list windows",
+                         "list my windows", "what is open right now",
+                         "what's open right now")
+# Things "open/launch X" must NOT hijack: files ("my ..."), the Valorant
+# routine chain, and the OBS stream routines.
+_DESKTOP_OPEN_SKIP = ("my ", "the file", "valorant", "stream")
+_TAB_RE = re.compile(
+    r"^(?:a |an |another )?(?:new )?(?:chrome |browser |edge |opera )?tab"
+    r"(?: in (?:chrome|edge|opera|the browser))?$")
+
+
+def _desktop_intent(text: str) -> tuple[str, str] | None:
+    """Map an utterance to a desktop tool: (tool_name, arg) or None."""
+    t = text.strip().lower().rstrip(".?!, ")
+    if any(k in t for k in _WINDOW_LIST_TRIGGERS):
+        return ("window_list", "")
+    for verb, tool in _WINDOW_VERBS:
+        if t.startswith(verb):
+            arg = t[len(verb):].strip()
+            arg = re.sub(r"^(the |my )", "", arg)
+            arg = re.sub(r"\s*(window|app|tab)$", "", arg).strip()
+            if not arg:
+                return None
+            if tool == "window_close" and arg.startswith(("valorant", "vanguard")):
+                return None                   # rule #2 — also enforced tool-side
+            return (tool, arg)
+    if t.startswith(("open ", "launch ", "start up ")):
+        arg = t.split(" ", 1)[1].strip()
+        arg = re.sub(r"^up ", "", arg)
+        if _TAB_RE.match(arg):
+            return ("browser_tab", "")
+        if any(arg.startswith(s) for s in _DESKTOP_OPEN_SKIP):
+            return None                       # files / routines own these
+        arg = re.sub(r"^(a |an |the )", "", arg)
+        return ("app_open", arg) if arg else None
+    if t in ("new tab", "open new tab"):
+        return ("browser_tab", "")
+    return None
+
 # Screen triggers (Phase 4C).
 _SCREEN_CAPTURE_PREFIXES = ("take a screenshot", "screenshot", "capture my screen")
 _SCREEN_DESCRIBE_PREFIXES = ("what's on my screen", "what is on my screen",
@@ -101,6 +174,11 @@ _DISPATCH_PREFIXES = ("hey claude,", "hey claude", "claude,", "claude")
 # Serializes TTS so a background job's done-announcement can't overlap a live
 # turn's reply (both go through _say).
 _speak_lock = threading.Lock()
+
+# Brain Routing v2 (CLAUDE.md): give the local model tool-calling on the chat
+# fallback path. JARVIS_AGENT_TOOLS=off reverts to plain chat.
+_AGENT_TOOLS = os.getenv("JARVIS_AGENT_TOOLS", "on").strip().lower() in (
+    "on", "1", "true", "yes")
 
 
 def _is_reload(text: str) -> bool:
@@ -228,6 +306,11 @@ def _do_file_op(op: str, arg: str) -> str:
             return registry.run("file_open", arg)
         if op == "summarize":
             return registry.run("file_summarize", arg)
+    except PermissionError:
+        # Rule #8: the security layer raises PermissionError for any path inside
+        # the protected Jarvis folder. Refuse cleanly instead of crashing the loop.
+        return ("That's inside my own project folder, sir. I can't touch those "
+                "files — that's a hard rule.")
     except registry.ToolError as e:
         return f"I had trouble with that file, sir. ({e})"
     return "I'm not sure what to do with that file, sir."
@@ -243,6 +326,15 @@ def _do_ai_search(provider: str, query: str) -> str:
         return f"I couldn't reach {provider} just now, sir. ({e})"
 
 
+def _strip_prefix(text: str, prefixes) -> str | None:
+    """Return the remainder after the first matching prefix, else None."""
+    t = text.strip().lower()
+    for pre in prefixes:
+        if t.startswith(pre):
+            return text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
 def _dispatch_prompt(text: str) -> str:
     """Strip a leading 'Claude,' address so what's left is the actual task."""
     t = text.strip()
@@ -251,6 +343,17 @@ def _dispatch_prompt(text: str) -> str:
         if low.startswith(pre):
             return t[len(pre):].strip(" ,")
     return t
+
+
+def _turn_error_reply(e: Exception) -> str:
+    """Speakable message for an unexpected error during a turn. The session must
+    NEVER die because one reply path failed (a dead Ollama took the whole stack
+    down once) — log the traceback, apologize, keep listening."""
+    traceback.print_exc()
+    if isinstance(e, ConnectionError):
+        return ("I can't reach my local brain, sir. Make sure Ollama is "
+                "running, then ask me again.")
+    return f"Something went wrong with that one, sir. ({type(e).__name__})"
 
 
 def _say(speak, recorder, text: str) -> None:
@@ -306,6 +409,12 @@ def _start_mic_publisher(recorder) -> None:
 def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
     print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
     on_done = _make_on_done(speak, recorder)
+    # Phase 7: proactive daily briefing (JARVIS_BRIEFING_TIME in .env; off if unset).
+    try:
+        from copilot import briefing as copilot_briefing
+        copilot_briefing.start_scheduler(lambda text: _say(speak, recorder, text))
+    except Exception as e:
+        print(f"[copilot] scheduler unavailable (non-fatal): {e}")
     # model/phase left empty here so the voice process never shells out for stats;
     # the overlay fills them from ui/sysstats.py (its own process).
     state_bus.publish(state_bus.IDLE)
@@ -337,51 +446,129 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # Order: dispatch + reload (explicit), then routines (deterministic,
             # taught rules), then the LLM as the fallback. routines.handle returns
             # None when the utterance isn't a routine, so normal turns fall through.
-            t_low = user_text.strip().lower()
-            ai_req = _ai_provider_request(user_text)
-            search_query = _websearch_query(user_text)
-            file_req = _file_op(user_text)
-            handoff_project = _handoff_project(user_text)
-            is_inbox = any(t in t_low for t in _INBOX_TRIGGERS)
-            is_index_refresh = any(t in t_low for t in _INDEX_REFRESH_TRIGGERS)
-            is_screen_capture = any(t_low.startswith(t) for t in _SCREEN_CAPTURE_PREFIXES)
-            is_screen_describe = any(t_low.startswith(t) for t in _SCREEN_DESCRIBE_PREFIXES)
-            datetime_reply = _datetime_reply(user_text)
-            is_special = (_is_dispatch(user_text) or _is_reload(user_text)
-                          or ai_req is not None or search_query is not None
-                          or file_req is not None or handoff_project is not None
-                          or is_inbox or is_index_refresh
-                          or is_screen_capture or is_screen_describe
-                          or datetime_reply is not None)
-            routine_reply = None if is_special else routines.handle(user_text)
-            if datetime_reply is not None:
-                reply = datetime_reply
-            elif _is_dispatch(user_text):
-                state_bus.event("dispatch: Claude job")
-                state_bus.publish(objective={"label": "DISPATCH ACTIVE", "pct": 50})
-                reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
-            elif _is_reload(user_text):
-                reply = llm.reload_journal()
-            elif ai_req is not None:
-                reply = _do_ai_search(*ai_req)
-            elif search_query is not None:
-                reply = _do_websearch(search_query)
-            elif handoff_project is not None:
-                reply = _do_handoff(handoff_project, on_done)
-            elif is_inbox:
-                reply = registry.run("inbox_read")
-            elif is_index_refresh:
-                reply = registry.run("index_refresh")
-            elif file_req is not None:
-                reply = _do_file_op(*file_req)
-            elif is_screen_describe:
-                reply = registry.run("screen_describe")
-            elif is_screen_capture:
-                reply = registry.run("screen_capture")
-            elif routine_reply is not None:
-                reply = routine_reply
-            else:
-                reply = llm.think(user_text)
+            try:
+                t_low = user_text.strip().lower()
+                ai_req = _ai_provider_request(user_text)
+                search_query = _websearch_query(user_text)
+                file_req = _file_op(user_text)
+                handoff_project = _handoff_project(user_text)
+                is_inbox = any(t in t_low for t in _INBOX_TRIGGERS)
+                is_index_refresh = any(t in t_low for t in _INDEX_REFRESH_TRIGGERS)
+                is_screen_capture = any(t_low.startswith(t) for t in _SCREEN_CAPTURE_PREFIXES)
+                is_screen_describe = any(t_low.startswith(t) for t in _SCREEN_DESCRIBE_PREFIXES)
+                datetime_reply = _datetime_reply(user_text)
+                learn_topic = _strip_prefix(user_text, _LEARN_PREFIXES)
+                know_topic = _strip_prefix(user_text, _KNOW_PREFIXES)
+                is_learn_progress = any(t in t_low for t in _LEARN_PROGRESS_TRIGGERS)
+                is_learn_resume = any(t in t_low for t in _LEARN_RESUME_TRIGGERS)
+                is_learn_pause = any(t in t_low for t in _LEARN_PAUSE_TRIGGERS)
+                is_briefing = any(t in t_low for t in _BRIEFING_TRIGGERS)
+                is_jobstatus = any(t in t_low for t in _JOBSTATUS_TRIGGERS)
+                desktop_req = _desktop_intent(user_text)
+                is_special = (_is_dispatch(user_text) or _is_reload(user_text)
+                              or ai_req is not None or search_query is not None
+                              or file_req is not None or handoff_project is not None
+                              or is_inbox or is_index_refresh
+                              or is_screen_capture or is_screen_describe
+                              or datetime_reply is not None
+                              or learn_topic is not None or know_topic is not None
+                              or is_learn_progress or is_learn_resume
+                              or is_learn_pause or is_briefing or is_jobstatus
+                              or desktop_req is not None)
+                routine_reply = None if is_special else routines.handle(user_text)
+                if datetime_reply is not None:
+                    reply = datetime_reply
+                elif is_briefing:
+                    from copilot import briefing as copilot_briefing
+                    state_bus.event("briefing requested")
+                    reply = copilot_briefing.briefing()
+                elif is_jobstatus:
+                    parts = [agent_dispatch.status_text()]
+                    try:
+                        from learning import store as topic_store
+                        if topic_store.list_topics():
+                            from learning import researcher
+                            parts.append(researcher.progress_report())
+                    except Exception:
+                        pass
+                    reply = " ".join(parts)
+                elif is_learn_pause:
+                    from learning import researcher
+                    researcher.pause_all()
+                    reply = "Pausing my studies, sir. Say resume learning to continue."
+                elif is_learn_resume:
+                    from learning import researcher
+                    reply = researcher.resume_any()
+                elif is_learn_progress:
+                    from learning import researcher
+                    reply = researcher.progress_report()
+                elif know_topic is not None:
+                    from learning import researcher
+                    reply = researcher.knows(know_topic)
+                elif learn_topic is not None:
+                    from learning import researcher
+                    state_bus.event(f"learning: {learn_topic[:30]}")
+                    reply = researcher.start(learn_topic)
+                elif _is_dispatch(user_text):
+                    state_bus.event("dispatch: Claude job")
+                    state_bus.publish(objective={"label": "DISPATCH ACTIVE", "pct": 50})
+                    reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
+                elif _is_reload(user_text):
+                    reply = llm.reload_journal()
+                elif ai_req is not None:
+                    reply = _do_ai_search(*ai_req)
+                elif search_query is not None:
+                    reply = _do_websearch(search_query)
+                elif handoff_project is not None:
+                    reply = _do_handoff(handoff_project, on_done)
+                elif is_inbox:
+                    reply = registry.run("inbox_read")
+                elif is_index_refresh:
+                    reply = registry.run("index_refresh")
+                elif file_req is not None:
+                    reply = _do_file_op(*file_req)
+                elif desktop_req is not None:
+                    tool, arg = desktop_req
+                    state_bus.event(f"desktop: {tool} {arg[:24]}")
+                    try:
+                        reply = (registry.run(tool) if not arg
+                                 else registry.run(tool, arg))
+                    except registry.ToolError as e:
+                        reply = f"I couldn't do that, sir. ({e})"
+                elif is_screen_describe:
+                    reply = registry.run("screen_describe")
+                elif is_screen_capture:
+                    reply = registry.run("screen_capture")
+                elif routine_reply is not None:
+                    reply = routine_reply
+                else:
+                    # Phase 6 RAG: a question that names a learned topic is
+                    # answered from that topic's local knowledge store.
+                    rag_topic = None
+                    try:
+                        from learning import store as topic_store
+                        rag_topic = topic_store.find_topic(user_text)
+                        if rag_topic and not (topic_store.load_meta(rag_topic)
+                                              or {}).get("n_chunks"):
+                            rag_topic = None
+                    except Exception:
+                        rag_topic = None
+                    if rag_topic:
+                        from learning import researcher
+                        reply = researcher.answer(rag_topic, user_text)
+                    elif _AGENT_TOOLS:
+                        # Brain Routing v2: the local model gets the safe tool
+                        # registry — it acts on natural phrasing the keyword
+                        # fast-path above didn't catch, or just chats.
+                        from brain import agent
+                        reply = agent.respond(user_text)
+                    else:
+                        reply = llm.think(user_text)
+            except Exception as e:
+                # One bad turn must never kill the session (rule: stay killable,
+                # stay alive). Includes Ollama down, a tool blowing up, etc.
+                reply = _turn_error_reply(e)
+                state_bus.event(f"turn error: {type(e).__name__}")
 
             print(f"Jarvis: {reply}")
             if reply:

@@ -1,0 +1,359 @@
+"""
+Desktop control (Phase 4D): open apps/sites, and manage real windows —
+minimize, restore ("unminimize"), maximize, focus, close, list.
+
+Window management is pure stdlib ctypes over user32 (EnumWindows/ShowWindow/
+SetForegroundWindow/WM_CLOSE) — no extra package, works on every Windows box.
+App launching resolves friendly names ("chrome", "spotify") against known
+install paths, the App Paths registry, and PATH.
+
+Safety:
+  - Rule #8 guard on every launch command (can never target the Jarvis folder).
+  - Rule #2: window CLOSE and any future input paths refuse Valorant/Vanguard
+    windows (minimize/restore/focus are allowed — they send no input into the
+    game). window_close sends WM_CLOSE (the polite X-button path, so apps can
+    show their own save prompts); it never force-kills a process.
+
+Registered tools:
+  app_open(name_or_url)     open an app by friendly name, or a website
+  browser_tab(url="")       new tab in the default browser
+  window_list()             titles of visible top-level windows
+  window_minimize(title)    window_restore(title)    window_maximize(title)
+  window_focus(title)       window_close(title)
+"""
+
+import ctypes
+import ctypes.wintypes as wt
+import os
+import re
+import shutil
+import subprocess
+import webbrowser
+
+from security.paths import check_command_safety
+from tools import registry
+
+_u32 = ctypes.windll.user32
+
+SW_MINIMIZE, SW_RESTORE, SW_MAXIMIZE = 6, 9, 3
+WM_CLOSE = 0x0010
+
+# Rule #2 (close/input only — never poke the game's lifecycle).
+_GAME_BLOCK = re.compile(r"valorant|vanguard", re.I)
+
+# Friendly app names -> candidate executable paths / PATH names.
+_pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+_pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+_lad = os.environ.get("LOCALAPPDATA", "")
+_APPS: dict[str, list[str]] = {
+    "chrome": [rf"{_pf}\Google\Chrome\Application\chrome.exe",
+               rf"{_pf86}\Google\Chrome\Application\chrome.exe", "chrome"],
+    "edge": [rf"{_pf86}\Microsoft\Edge\Application\msedge.exe", "msedge"],
+    "opera": [rf"{_lad}\Programs\Opera GX\launcher.exe",
+              rf"{_lad}\Programs\Opera\launcher.exe", "opera"],
+    "firefox": [rf"{_pf}\Mozilla Firefox\firefox.exe", "firefox"],
+    "notepad": ["notepad"],
+    "calculator": ["calc"],
+    "explorer": ["explorer"],
+    "file explorer": ["explorer"],
+    "task manager": ["taskmgr"],
+    "settings": ["start ms-settings:"],
+    "terminal": ["wt", "powershell"],
+    "powershell": ["powershell"],
+    "spotify": [rf"{_lad}\Microsoft\WindowsApps\Spotify.exe",
+                rf"{_lad}\Spotify\Spotify.exe", "spotify"],
+    "discord": [rf"{_lad}\Discord\Update.exe --processStart Discord.exe",
+                "discord"],
+    "steam": [rf"{_pf86}\Steam\steam.exe", "steam"],
+    "obs": [rf"{_pf}\obs-studio\bin\64bit\obs64.exe", "obs64"],
+    "vs code": [rf"{_lad}\Programs\Microsoft VS Code\Code.exe", "code"],
+    "code": [rf"{_lad}\Programs\Microsoft VS Code\Code.exe", "code"],
+    "vscode": [rf"{_lad}\Programs\Microsoft VS Code\Code.exe", "code"],
+    "word": ["winword"], "excel": ["excel"],
+    "ollama": [rf"{_lad}\Programs\Ollama\ollama app.exe"],
+}
+
+_SITES = {
+    "youtube": "https://youtube.com", "gmail": "https://mail.google.com",
+    "google": "https://google.com", "github": "https://github.com",
+    "twitch": "https://twitch.tv", "reddit": "https://reddit.com",
+    "twitter": "https://x.com", "x": "https://x.com",
+    "netflix": "https://netflix.com", "claude": "https://claude.ai",
+    "chatgpt": "https://chat.openai.com",
+    # grok.AI is a PARKED domain (GoDaddy page) — the real one is grok.com.
+    "grok": "https://grok.com", "gemini": "https://gemini.google.com",
+    "perplexity": "https://perplexity.ai", "amazon": "https://amazon.com",
+    "maps": "https://maps.google.com", "drive": "https://drive.google.com",
+}
+
+
+def _site_lookup(name: str) -> str | None:
+    """Find the REAL homepage for a site name via DuckDuckGo's instant-answer
+    API — used so 'open <site>' navigates by knowledge, not by guessing
+    https://<name> (which lands on parked domains). One keyless lookup in
+    direct service of an explicit 'open X' command."""
+    import json
+    import urllib.parse
+    import urllib.request
+    try:
+        u = "https://api.duckduckgo.com/?" + urllib.parse.urlencode(
+            {"q": name, "format": "json", "no_html": "1", "skip_disambig": "1"})
+        req = urllib.request.Request(u, headers={"User-Agent": "Jarvis/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", "ignore"))
+        for cand in (data.get("AbstractURL"),
+                     (data.get("Results") or [{}])[0].get("FirstURL")):
+            if cand and cand.startswith("http"):
+                return cand
+    except Exception:
+        pass
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Window enumeration / control (ctypes)                                        #
+# --------------------------------------------------------------------------- #
+
+def _visible_windows() -> list[tuple[int, str]]:
+    """[(hwnd, title), ...] for visible, titled top-level windows."""
+    out: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def _cb(hwnd, _):
+        if _u32.IsWindowVisible(hwnd):
+            n = _u32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                _u32.GetWindowTextW(hwnd, buf, n + 1)
+                if buf.value.strip():
+                    out.append((hwnd, buf.value))
+        return True
+
+    _u32.EnumWindows(_cb, 0)
+    return out
+
+
+def _find_window(title: str) -> tuple[int, str]:
+    """Best visible window whose title contains `title` (case-insensitive)."""
+    t = title.strip().lower()
+    if not t:
+        raise registry.ToolError("window: empty title")
+    wins = _visible_windows()
+    matches = [(h, ti) for h, ti in wins if t in ti.lower()]
+    if not matches:
+        raise registry.ToolError(f"no window matching {title!r} is open")
+    # Prefer the shortest matching title (usually the main app window).
+    matches.sort(key=lambda m: len(m[1]))
+    return matches[0]
+
+
+def _show(title: str, cmd: int, verb: str) -> str:
+    hwnd, real = _find_window(title)
+    _u32.ShowWindow(hwnd, cmd)
+    if cmd in (SW_RESTORE, SW_MAXIMIZE):
+        _u32.SetForegroundWindow(hwnd)
+    return f"{verb} {real[:60]!r}, sir."
+
+
+def _window_list() -> str:
+    titles = sorted({ti[:48] for _, ti in _visible_windows()})
+    if not titles:
+        return "I don't see any open windows, sir."
+    head = titles[:10]
+    more = f" and {len(titles) - 10} more" if len(titles) > 10 else ""
+    return f"Open windows, sir: {'; '.join(head)}{more}."
+
+
+def _window_minimize(title: str) -> str:
+    return _show(title, SW_MINIMIZE, "Minimized")
+
+
+def _window_restore(title: str) -> str:
+    return _show(title, SW_RESTORE, "Restored")
+
+
+def _window_maximize(title: str) -> str:
+    return _show(title, SW_MAXIMIZE, "Maximized")
+
+
+def _window_focus(title: str) -> str:
+    hwnd, real = _find_window(title)
+    _u32.ShowWindow(hwnd, SW_RESTORE)
+    _u32.SetForegroundWindow(hwnd)
+    return f"Focused {real[:60]!r}, sir."
+
+
+def _window_close(title: str) -> str:
+    hwnd, real = _find_window(title)
+    if _GAME_BLOCK.search(real):
+        raise registry.ToolError(
+            f"Refused: I won't touch {real!r} (Vanguard — rule #2).")
+    _u32.PostMessageW(hwnd, WM_CLOSE, 0, 0)        # polite close, app may prompt
+    return f"Closed {real[:60]!r}, sir."
+
+
+# --------------------------------------------------------------------------- #
+# App / site launching                                                          #
+# --------------------------------------------------------------------------- #
+
+def _app_paths_lookup(exe: str) -> str | None:
+    """Windows 'App Paths' registry — how the shell itself resolves `chrome` →
+    chrome.exe regardless of install location."""
+    import winreg
+    name = exe if exe.lower().endswith(".exe") else f"{exe}.exe"
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(
+                    root, rf"SOFTWARE\Microsoft\Windows\CurrentVersion"
+                          rf"\App Paths\{name}") as k:
+                v = (winreg.QueryValue(k, None) or "").strip().strip('"')
+                if v and os.path.exists(v):
+                    return v
+        except OSError:
+            continue
+    return None
+
+
+def _resolve_app(name: str) -> str | None:
+    """Resolve a friendly app name to something launchable, or None.
+    NOTE: full paths are checked with os.path.exists on the WHOLE string —
+    splitting on spaces broke every app under 'Program Files'."""
+    key = name.strip().lower()
+    for cand in _APPS.get(key, []):
+        if cand.startswith("start "):
+            return cand
+        if os.path.exists(cand):                  # full path (may contain spaces)
+            return cand
+        head = cand.split()[0]                    # "exe --args" form
+        if os.path.exists(head) or shutil.which(head):
+            return cand
+    # Shell App Paths registry: resolves bare exe names like the Run dialog.
+    found = _app_paths_lookup(key.replace(" ", ""))
+    if found:
+        return found
+    return None
+
+
+def _app_open(name: str) -> str:
+    """Open an app by friendly name, a website by name, or a raw URL."""
+    if not name or not name.strip():
+        raise registry.ToolError("app_open: what should I open?")
+    q = name.strip().rstrip(".?!,").lower()
+
+    # URLs / known sites -> default browser.
+    if q.startswith(("http://", "https://", "www.")) or "." in q.split()[0]:
+        url = q if q.startswith("http") else f"https://{q}"
+        webbrowser.open_new_tab(url)
+        return f"Opening {q}, sir."
+    if q in _SITES:
+        webbrowser.open_new_tab(_SITES[q])
+        return f"Opening {q}, sir."
+
+    cmd = _resolve_app(q)
+    if cmd is None:
+        # Not an installed app: find the real website rather than guessing a
+        # domain (https://<name> guesses land on parked/squatter pages).
+        url = _site_lookup(q)
+        if url:
+            webbrowser.open_new_tab(url)
+            return f"Opening {q}, sir."
+        if " " not in q:
+            # single token might be a Store app the shell can resolve
+            check_command_safety(q)
+            try:
+                subprocess.Popen(f'start "" "{q}"', shell=True)
+                return f"Trying to open {q}, sir."
+            except OSError as e:
+                raise registry.ToolError(f"couldn't open {q!r}: {e}") from e
+        raise registry.ToolError(
+            f"I couldn't find an app or site called {q!r}")
+    check_command_safety(cmd)
+    try:
+        if cmd.startswith("start "):
+            subprocess.Popen(cmd, shell=True)
+        elif os.path.exists(cmd):                 # full path, spaces and all
+            subprocess.Popen([cmd], close_fds=True)
+        else:
+            import shlex
+            subprocess.Popen(shlex.split(cmd, posix=False), close_fds=True)
+    except OSError as e:
+        raise registry.ToolError(f"couldn't open {q!r}: {e}") from e
+    return f"Opening {q}, sir."
+
+
+def _default_browser_exe() -> str | None:
+    """Resolve the user's DEFAULT browser exe via the shell's https handler.
+    Needed because `about:blank` through the shell has no protocol handler on
+    Windows (it pops 'Get an app to open this about link')."""
+    import winreg
+    progid_to_app = {"chromehtml": "chrome", "msedgehtm": "edge",
+                     "operagx": "opera", "operastable": "opera",
+                     "firefoxurl": "firefox"}
+    try:
+        with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\Windows\Shell\Associations"
+                r"\UrlAssociations\https\UserChoice") as k:
+            progid = (winreg.QueryValueEx(k, "ProgId")[0] or "").lower()
+    except OSError:
+        return None
+    for frag, app in progid_to_app.items():
+        if frag in progid:
+            cand = _resolve_app(app)
+            if cand and os.path.exists(cand):
+                return cand
+    return None
+
+
+def _browser_tab(url: str = "") -> str:
+    """New tab in the default browser (blank page if no url given)."""
+    target = url.strip()
+    if target and target != "about:blank":
+        if not target.startswith("http"):
+            low = target.lower()
+            if low in _SITES:
+                target = _SITES[low]
+            elif "." in low.split()[0] and " " not in low:
+                target = f"https://{target}"
+            else:
+                # search terms ("bananas", "spacex ipo news") -> results tab
+                import urllib.parse
+                target = ("https://www.google.com/search?q="
+                          + urllib.parse.quote_plus(target))
+        try:
+            webbrowser.open_new_tab(target)      # http(s): shell handles fine
+        except Exception as e:
+            raise registry.ToolError(f"couldn't open a tab: {e}") from e
+        return f"Opened {target} in a new tab, sir."
+
+    # Blank tab: NEVER hand `about:blank` to the shell — drive the browser exe.
+    exe = _default_browser_exe()
+    if exe:
+        try:
+            subprocess.Popen([exe, "about:blank"], close_fds=True)
+            return "New tab open, sir."
+        except OSError:
+            pass
+    try:
+        webbrowser.open_new_tab("https://www.google.com")   # graceful fallback
+        return "New tab open, sir."
+    except Exception as e:
+        raise registry.ToolError(f"couldn't open a tab: {e}") from e
+
+
+registry.register("app_open", _app_open,
+                  description="Open an application or website by name.")
+registry.register("browser_tab", _browser_tab,
+                  description="Open a new browser tab (optionally at a URL).")
+registry.register("window_list", _window_list,
+                  description="List visible window titles.")
+registry.register("window_minimize", _window_minimize,
+                  description="Minimize the window matching a title.")
+registry.register("window_restore", _window_restore,
+                  description="Restore/unminimize the window matching a title.")
+registry.register("window_maximize", _window_maximize,
+                  description="Maximize the window matching a title.")
+registry.register("window_focus", _window_focus,
+                  description="Bring the window matching a title to the front.")
+registry.register("window_close", _window_close,
+                  description="Politely close the window matching a title (WM_CLOSE).")

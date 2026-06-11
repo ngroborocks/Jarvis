@@ -25,7 +25,7 @@ can drive apps that have no API, learn routines, and be killed instantly.
 - **Brain routing:** the local model is NOT the only decision-maker. A router
   classifies each utterance and sends simple turns to the fast local lane and
   complex/ambiguous/multi-tool turns to Claude. See the **Brain Routing** section.
-- **Persona:** concise, dry, helpful — "Jarvis." Addresses Neil as "sir" (occasionally "Neil" for emphasis). No markdown/lists/emojis in spoken replies.
+- **Persona:** concise, dry, helpful — "Jarvis." Addresses Neil ONLY as "sir" — never by name and never in the third person (the speaker IS Neil; an earlier "occasionally 'Neil' for emphasis" instruction made the 8B model talk about Neil like a separate person). No markdown/lists/emojis in spoken replies.
 - **OS:** Windows (kill switches via AutoHotkey v2).
 - **Language:** Python 3.11+.
 
@@ -33,6 +33,33 @@ can drive apps that have no API, learn routines, and be killed instantly.
 
 Everything runs under one **Supervisor** process that owns all children and holds the kill
 paths. Children: voice loop (wake/STT/TTS), local LLM client, tool router, agent dispatch.
+
+## Brain Routing v2 — DECISION RECORD (2026-06-10)
+
+The "disconnect" problem: keyword triggers were the ONLY path from speech to
+tools; anything that missed them fell to a chat-only LLM that could merely TALK
+about acting. Options evaluated with Neil:
+
+- **A. Local function calling (CHOSEN — built).** The local model gets the safe
+  tool registry as function schemas via Ollama tool calling; it either chats in
+  persona or returns a tool call that executes through the same gated registry.
+  Pros: local/free/private, natural phrasing, one brain for chat+action, gates
+  enforced by the registry not the model. Cons: 8B aim is ~85-90%; +1-2s on
+  tool turns. Implementation: `brain/agent.py`; keyword triggers remain as the
+  deterministic fast path and always win over the model.
+- **B. Smart lane to Claude (PLANNED, stacks on A).** Router escalates complex/
+  multi-step/ambiguous turns to Claude with the same tool schemas. Pros: real
+  planning. Cons: cloud, cost, latency, privacy; needs an interactive tool loop
+  (current dispatch is fire-and-forget). Build after A proves out.
+- **C. Bigger/better local model (TRY VIA .ENV).** Family beats size for tool
+  accuracy: prefer `qwen3:8b` (same VRAM class as llama3.1:8b, much better
+  function calling) before reaching for 14B (~9.3GB q4 — tight beside Whisper
+  on 12GB). Swap with `OLLAMA_MODEL` in .env after `ollama pull qwen3:8b`.
+- **D. Fuzzier keyword matching (REJECTED).** Whack-a-mole; never handles novel
+  phrasing or argument extraction.
+- **No local Claude.** Claude (incl. Haiku) has no released weights and cannot
+  run locally, period. Claude-quality locally = bigger open models; Claude
+  itself = option B's cloud lane.
 
 ## Brain Routing — tiered intelligence
 

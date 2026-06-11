@@ -10,7 +10,10 @@ hardware testing) we fall back to the real process environment, so importing thi
 module never breaks the voice stack.
 """
 
+import glob
 import os
+import re
+import shutil
 
 try:
     from dotenv import load_dotenv
@@ -21,6 +24,41 @@ except ImportError:
 
 def _get(name: str, default: str) -> str:
     return os.getenv(name, default)
+
+
+def _discover_vscode_claude() -> str:
+    """Find the newest VS Code extension claude.exe.
+
+    The Claude Code VS Code extension ships its own `claude.exe` under a
+    version-stamped folder (anthropic.claude-code-X.Y.Z-win32-x64). That version
+    bumps on every extension update, so a hardcoded path in .env goes stale and
+    silently breaks dispatch (the FLAG in this file). Pick the highest-versioned
+    binary that actually exists so dispatch self-heals across updates.
+    """
+    pattern = os.path.join(
+        os.path.expanduser(r"~\.vscode\extensions"),
+        "anthropic.claude-code-*", "resources", "native-binary", "claude.exe")
+
+    def _ver(path: str) -> tuple:
+        m = re.search(r"claude-code-(\d+)\.(\d+)\.(\d+)", path)
+        return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+    candidates = [p for p in glob.glob(pattern) if os.path.exists(p)]
+    return max(candidates, key=_ver) if candidates else ""
+
+
+def _resolve_claude_bin(configured: str) -> str:
+    """Return a usable path to the Claude CLI, self-healing if the configured one
+    is stale. Order: an existing explicit path -> `claude` on PATH -> newest VS
+    Code extension binary -> the configured value (so dispatch fails with a clear
+    'couldn't find claude' message rather than a silent wrong path)."""
+    if configured and configured != "claude" and os.path.exists(configured):
+        return configured
+    on_path = shutil.which(configured) or shutil.which("claude")
+    if on_path:
+        return on_path
+    discovered = _discover_vscode_claude()
+    return discovered or configured
 
 
 # --- Anthropic / Claude Code CLI ---
@@ -36,7 +74,7 @@ CLAUDE_AUTH_MODE = _get("CLAUDE_AUTH_MODE", "subscription").strip().lower()
 # Path to the Claude Code CLI. [FLAG] `claude` was NOT on PATH during the Phase 2
 # build — set CLAUDE_BIN in .env to the full path (e.g. ...\npm\claude.cmd) if the
 # bare name doesn't resolve on hardware.
-CLAUDE_BIN = _get("CLAUDE_BIN", "claude")
+CLAUDE_BIN = _resolve_claude_bin(_get("CLAUDE_BIN", "claude"))
 
 CLAUDE_MODEL = _get("CLAUDE_MODEL", "claude-sonnet-4-6")
 

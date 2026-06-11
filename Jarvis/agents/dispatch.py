@@ -39,6 +39,44 @@ class JobResult:
     num_turns: int
 
 
+# --- job tracker (multitasking visibility) -----------------------------------
+# Every dispatch runs on its own thread, so several Claude jobs CAN run at
+# once; this ledger makes that audible: "what are you working on, sir?"
+import time as _time
+
+_jobs_lock = threading.Lock()
+_jobs: list[dict] = []                # {"prompt", "t0", "status", "summary"}
+
+
+def _job_register(prompt: str) -> dict:
+    entry = {"prompt": prompt[:60], "t0": _time.time(),
+             "status": "running", "summary": ""}
+    with _jobs_lock:
+        _jobs.append(entry)
+        del _jobs[:-12]               # keep the last dozen
+    return entry
+
+
+def status_text() -> str:
+    """Speakable status of dispatched jobs (running + recently finished)."""
+    with _jobs_lock:
+        jobs = list(_jobs)
+    running = [j for j in jobs if j["status"] == "running"]
+    done = [j for j in jobs if j["status"] != "running"][-3:]
+    parts = []
+    if running:
+        bits = [f"{j['prompt']!r} ({int((_time.time() - j['t0']) / 60)} min in)"
+                for j in running]
+        parts.append(f"{len(running)} job{'s' if len(running) != 1 else ''} "
+                     f"running: " + "; ".join(bits))
+    if done:
+        parts.append("recently finished: " + "; ".join(
+            f"{j['prompt']!r} ({j['status']})" for j in done))
+    if not parts:
+        return "No agent jobs running, sir."
+    return " ".join(parts) + "."
+
+
 def _build_cmd(prompt: str) -> list[str]:
     return [
         config.CLAUDE_BIN,
@@ -69,7 +107,8 @@ def _parse(proc: subprocess.CompletedProcess) -> JobResult:
     return JobResult(not is_error, summary, detail, cost, turns)
 
 
-def _run(prompt: str, on_done: Callable[[JobResult], None]) -> None:
+def _run(prompt: str, on_done: Callable[[JobResult], None],
+         job: dict | None = None) -> None:
     try:
         env = os.environ.copy()
         if config.ANTHROPIC_API_KEY:
@@ -104,6 +143,10 @@ def _run(prompt: str, on_done: Callable[[JobResult], None]) -> None:
 
     if result.cost_usd:
         budget.record(result.cost_usd)
+    if job is not None:
+        with _jobs_lock:
+            job["status"] = "done" if result.ok else "failed"
+            job["summary"] = result.summary
     on_done(result)
 
 
@@ -131,9 +174,10 @@ def dispatch(prompt: str, on_done: Callable[[JobResult], None]) -> str:
         return (f"That would exceed today's budget, sir. I've spent "
                 f"{budget.spent_today():.2f} of {config.BUDGET_USD:.2f} dollars.")
 
+    job = _job_register(prompt)
     threading.Thread(
         target=_run,
-        args=(prompt, on_done),
+        args=(prompt, on_done, job),
         daemon=True,
         name="claude-dispatch",
     ).start()
