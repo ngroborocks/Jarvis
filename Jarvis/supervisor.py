@@ -21,8 +21,11 @@ import os
 import subprocess
 import sys
 import threading
+import time
+import urllib.request
 
 import launcher
+import killswitch
 from killswitch import watch_killswitch
 from hotkeys import start_hotkeys
 from voice import stt, tts, loop
@@ -43,6 +46,49 @@ from security.paths import (          # noqa: F401  (re-exported for callers)
 )
 
 
+def _ensure_ollama() -> None:
+    """
+    Make sure the Ollama server is reachable before the voice loop starts —
+    a dead Ollama once produced a hard ConnectionError mid-turn. If it's down,
+    auto-start it from the known install path (override with OLLAMA_BIN in .env)
+    and wait briefly for it to come up. Non-fatal either way: the loop now also
+    survives a brain outage per-turn; this just makes the default path work.
+    """
+    url = "http://localhost:11434/api/version"
+
+    def up(timeout: float = 1.5) -> bool:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout):
+                return True
+        except Exception:
+            return False
+
+    if up():
+        print("[brain] Ollama server: up")
+        return
+    exe = os.getenv("OLLAMA_BIN") or os.path.join(
+        os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
+    if not os.path.exists(exe):
+        print(f"[brain] WARNING: Ollama is not running and {exe!r} not found — "
+              f"chat turns will fail until you start it (set OLLAMA_BIN in .env).")
+        return
+    print("[brain] Ollama not running — starting it...")
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen([exe, "serve"], creationflags=flags,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        print(f"[brain] WARNING: couldn't start Ollama: {e}")
+        return
+    for _ in range(20):                       # up to ~10s for first bind
+        time.sleep(0.5)
+        if up():
+            print("[brain] Ollama server: started")
+            return
+    print("[brain] WARNING: Ollama didn't come up within 10s — first chat "
+          "turns may fail until it finishes starting.")
+
+
 def _maybe_launch_overlay() -> "subprocess.Popen | None":
     """
     Optionally spawn the Phase 5 UI overlay as a SEPARATE process when
@@ -56,6 +102,7 @@ def _maybe_launch_overlay() -> "subprocess.Popen | None":
     try:
         proc = subprocess.Popen([sys.executable, "-m", "ui.overlay"],
                                 cwd=os.path.dirname(os.path.abspath(__file__)))
+        killswitch.register_child(proc)        # F9/F11 must take the overlay down too
         print("[ui] overlay launched (JARVIS_UI on). ESC/Q in the window closes it.")
         return proc
     except Exception as e:
@@ -71,6 +118,9 @@ def main() -> None:
     print(f"Roles: {roles}")
     launcher.print_llm_pinning(roles, gpus)
     print()
+
+    # --- local brain: make sure Ollama is up (auto-start if installed) ---
+    _ensure_ollama()
 
     # --- agent dispatch status (Phase 2) ---
     if config.CLAUDE_AUTH_MODE == "api_key":
@@ -123,8 +173,9 @@ def main() -> None:
 
     # --- in-process global hotkeys (primary kill path; no AHK needed) ---
     start_hotkeys(speak)
-    print("[supervisor] Kill paths ready: F9=STOP  F10=FORGET  F11=EXIT "
-          "(work in any window). Signal-file watcher also running as a fallback.")
+    print("[supervisor] Kill paths ready: F5=STOP  F6=FORGET  F7=EXIT spoken  "
+          "F8=EXIT NOW (instant, any window). Signal-file watcher also "
+          "running as a fallback.")
     print()
 
     # --- voice loop (main thread; Supervisor exits when this returns) ---

@@ -54,9 +54,43 @@ def _read_signal() -> str:
 # --- Kill actions (single source of truth; called by BOTH the file watcher and
 # the in-process hotkeys in hotkeys.py). None of these call llm.think() — rule #1.
 
+# Child processes (e.g. the UI overlay) that must die with us on EXIT —
+# os._exit() only kills THIS process, so children are terminated first.
+_children: list = []
+
+
+def register_child(proc) -> None:
+    """Register a subprocess.Popen to be terminated on any EXIT path."""
+    _children.append(proc)
+
+
+def _kill_children() -> None:
+    for p in _children:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+
 def do_stop() -> None:
     STOP.set()
+    # Phase 6 spec: STOP also pauses any background learning run (it resumes
+    # from its checkpoint via "resume learning"). Lazy + best-effort so the
+    # kill path never gains a hard dependency.
+    try:
+        from learning import researcher
+        researcher.pause_all()
+    except Exception:
+        pass
     print("[kill] STOP")
+
+
+def do_exit_now() -> None:
+    """F8: instant full shutdown from anywhere — like Ctrl+C in the console.
+    No speech, no cleanup negotiation; children die, then the process."""
+    print("[kill] F8 — instant shutdown")
+    _kill_children()
+    os._exit(0)
 
 
 def do_forget(speak: Callable[[str], None] | None = None) -> None:
@@ -77,6 +111,7 @@ def do_exit(speak: Callable[[str], None] | None = None) -> None:
     print("[kill] EXIT — shutting down")
     if speak:
         speak("Shutting down, sir.")
+    _kill_children()
     os._exit(0)                  # hard kill: terminates all threads instantly
 
 

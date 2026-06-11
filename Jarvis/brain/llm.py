@@ -7,16 +7,22 @@ be reloaded later (Phase 1). The Ollama call is isolated here so the model is
 swappable without touching the voice loop.
 """
 
+import os
 import threading
 
 import ollama
 
 from state import JOURNAL
 
-MODEL = "llama3.1:8b"
+# Swappable local brain (CLAUDE.md Brain Routing v2 option C):
+#   ollama pull qwen3:8b   then set OLLAMA_MODEL=qwen3:8b in .env —
+# Qwen3 calls tools far more accurately than llama3.1 at the same VRAM cost.
+MODEL = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
 PERSONA = (
-    "You are Jarvis, a concise local voice assistant for Neil. "
-    "Address him as 'sir' in most replies, occasionally 'Neil' for emphasis. "
+    "You are Jarvis, a concise voice assistant. The person speaking to you IS "
+    "your principal; address them only as 'sir'. Never use the name Neil and "
+    "never refer to your principal in the third person - if you would say "
+    "'Neil' or 'he', say 'you' or 'sir' instead. "
     "Keep replies short and speakable - no markdown, no lists, no emojis."
 )
 
@@ -63,6 +69,20 @@ def think(user_text: str) -> str:
     with open(JOURNAL, "a", encoding="utf-8") as f:        # append-only journal
         f.write(f"- **You:** {user_text}\n- **Jarvis:** {reply}\n\n")
     return reply
+
+
+def record_exchange(user_text: str, reply: str) -> None:
+    """Store a completed exchange in working memory + journal — used by the
+    tool-calling agent path (brain/agent.py) so its turns share the same memory
+    and FORGET/RELOAD semantics as plain chat turns."""
+    with _mem_lock:
+        messages.append({"role": "user", "content": user_text})
+        messages.append({"role": "assistant", "content": reply})
+    try:
+        with open(JOURNAL, "a", encoding="utf-8") as f:
+            f.write(f"- **You:** {user_text}\n- **Jarvis:** {reply}\n\n")
+    except OSError:
+        pass
 
 
 def forget() -> None:

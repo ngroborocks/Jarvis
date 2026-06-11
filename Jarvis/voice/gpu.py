@@ -46,18 +46,24 @@ def resolve_device(role_device, env_override: str | None = None):
         its value wins over the role map when set to something other than auto.
     Returns (device_str, index) where device_str is "cuda" or "cpu".
     """
+    stack = env_override or "voice"
+
     if env_override is not None:
         forced = device_override(env_override)
         if forced == "cpu":
+            print(f"[gpu] {stack}: CPU (forced via .env)")
             return "cpu", 0
         if isinstance(forced, int):
             role_device = forced            # fall through to the torch check below
 
     if role_device == "cpu":
+        print(f"[gpu] {stack}: CPU (role map)")
         return "cpu", 0
     try:
         import torch
         if torch.cuda.is_available():
+            print(f"[gpu] {stack}: CUDA GPU {role_device} "
+                  f"({torch.cuda.get_device_name(int(role_device))})")
             return "cuda", int(role_device)
     except Exception:
         pass

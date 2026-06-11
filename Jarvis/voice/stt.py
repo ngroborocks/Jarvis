@@ -14,6 +14,7 @@ audio_recorder.py while building Phase 0, but VERIFY ON HARDWARE:
   - device / gpu_device_index come from the GPU role map (launcher.assign_roles).
 """
 
+import os
 import threading
 
 from RealtimeSTT import AudioToTextRecorder
@@ -24,39 +25,61 @@ from voice.gpu import resolve_device
 
 def make_recorder(
     device,
-    whisper_model: str = "small",
+    whisper_model: str | None = None,
     wake_word_model_paths: str | None = None,
     sensitivity: float = 0.35,
-    post_speech_silence: float = 1.3,
+    post_speech_silence: float | None = None,
 ):
     """
     Build a configured AudioToTextRecorder.
 
     device: a GPU index (int) from the role map, or the string "cpu".
-    post_speech_silence: seconds of silence before STT decides you're done
-        talking. Higher = more time to pause mid-thought without being cut off
-        (bumped from RealtimeSTT's ~0.7s default). [FLAG — tune on hardware.]
 
-    Device selection (see voice/gpu.py): controlled by JARVIS_STT_DEVICE in .env.
-      auto (default) -> GPU role map (all-GPU; fits alongside Ollama on a 12GB card)
-      cpu            -> force CPU. Use this if RealtimeSTT's faster-whisper child
-                        process crashes with BrokenPipeError (WinError 109) — on
-                        some Windows driver/CUDA combos the CUDA pipe to the child
-                        dies and takes the session down. CPU small is ~1-2s.
+    Latency/accuracy tuning (env-overridable, .env):
+      JARVIS_STT_MODEL   default "small.en" — English-only Whisper is BOTH faster
+                         and more accurate for English than multilingual "small"
+                         (the old default), which fixes most "sometimes wrong"
+                         transcripts. Bump to "medium.en" for accuracy, drop to
+                         "base.en" for speed.
+      JARVIS_STT_SILENCE default 1.0 — seconds of silence before STT decides
+                         you're done talking. This is the biggest chunk of the
+                         perceived "transcription lag"; was 1.3. Lower = snappier,
+                         but cuts you off sooner mid-pause.
+      JARVIS_STT_DEVICE  auto | cpu | cuda | <index>  (see voice/gpu.py)
+
+    compute_type: float16 on GPU (native tensor-core path, fastest), int8 on CPU.
     """
     fw_device, gpu_index = resolve_device(device, env_override="JARVIS_STT_DEVICE")
+    model = whisper_model or os.getenv("JARVIS_STT_MODEL", "small.en")
+    silence = post_speech_silence if post_speech_silence is not None else \
+        float(os.getenv("JARVIS_STT_SILENCE", "1.0"))
+    compute = "float16" if fw_device == "cuda" else "int8"
 
-    # faster-whisper "small" is a sane speed/quality default.
-    # Drop to "base.en" if startup is slow; bump to "medium" if accuracy suffers.
+    # First-words clipping fix (two buffers, both env-tunable):
+    #   wake_word_buffer_duration — audio trimmed around the wake word so "hey
+    #   jarvis" itself isn't transcribed. We had 1.0s, which ALSO swallowed the
+    #   first words spoken right after the wake word; 0.4s trims the phrase
+    #   without eating speech.
+    #   pre_recording_buffer_duration — rolling buffer kept from BEFORE voice
+    #   onset is detected; 2.5s (default 1.0) means speech that starts before
+    #   VAD reacts is still captured in full.
+    wake_buf = float(os.getenv("JARVIS_STT_WAKEBUFFER", "0.4"))
+    pre_buf = float(os.getenv("JARVIS_STT_PREBUFFER", "2.5"))
+    print(f"[stt] model={model} device={fw_device} compute={compute} "
+          f"silence={silence}s wake_buf={wake_buf}s pre_buf={pre_buf}s")
+
     return AudioToTextRecorder(
-        model=whisper_model,
+        model=model,
         device=fw_device,
         gpu_device_index=gpu_index,
+        compute_type=compute,
+        beam_size=5,
         wakeword_backend="openwakeword",
         openwakeword_model_paths=wake_word_model_paths,
         wake_words_sensitivity=sensitivity,
-        wake_word_buffer_duration=1.0,
-        post_speech_silence_duration=post_speech_silence,
+        wake_word_buffer_duration=wake_buf,
+        pre_recording_buffer_duration=pre_buf,
+        post_speech_silence_duration=silence,
     )
 
 
