@@ -121,6 +121,26 @@ _JOBSTATUS_TRIGGERS = ("what are you working on", "job status", "task status",
 _TASK_PREFIXES = ("new task", "add a task", "add task", "start a task",
                   "start task", "task")
 
+# Planner (listen -> think -> step list -> execute). Routes: "play X [on
+# youtube]", explicit "do this: ...", and multi-step "... then ..." commands.
+_PLANNER_PREFIXES = ("do this", "multi step", "multistep", "plan this",
+                     "play", "put on")
+_THEN_RE = re.compile(r"^(open|search|go to|click|type|launch|start)\b.*\bthen\b",
+                      re.I)
+
+
+def _planner_goal(text: str) -> str | None:
+    t = text.strip().lower().rstrip(".!?")
+    for pre in ("do this", "plan this", "multi step", "multistep"):
+        if t.startswith(pre):
+            return text.strip()[len(pre):].strip(" :,")
+    if t.startswith(("play ", "put on ")):
+        return text.strip()
+    if _THEN_RE.match(t):
+        return text.strip()
+    return None
+
+
 # Browser tab-level control (acts like Neil at the keyboard).
 _TAB_CLOSE_TRIGGERS = ("close the tab", "close this tab", "close that tab",
                        "close the current tab", "close tab")
@@ -647,6 +667,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         any(t in t_low for t in _JOBSTATUS_TRIGGERS)
                         or task_text in ("", "status", "board", "list")):
                     task_text = None
+                planner_goal = _planner_goal(user_text)
                 is_tab_close = any(t_low.startswith(t) or t == t_low
                                    for t in _TAB_CLOSE_TRIGGERS)
                 is_browser_close = any(t in t_low
@@ -665,6 +686,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or is_calendar or is_email or is_email_send
                               or type_req is not None or task_text is not None
                               or is_tab_close or is_browser_close
+                              or planner_goal is not None
                               or desktop_req is not None)
                 routine_reply = None if is_special else routines.handle(user_text)
                 if datetime_reply is not None:
@@ -676,6 +698,10 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 elif is_day_summary:
                     from brain import thoughts
                     reply = thoughts.summarize_today()
+                elif planner_goal is not None:
+                    from brain import planner
+                    state_bus.event(f"plan: {planner_goal[:30]}")
+                    reply = planner.plan_and_execute(planner_goal)
                 elif task_text is not None:
                     from agents import taskboard
                     state_bus.event(f"task: {task_text[:30]}")

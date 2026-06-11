@@ -294,6 +294,13 @@ def _app_open(name: str) -> str:
     if q in _SITES:
         webbrowser.open_new_tab(_SITES[q])
         return f"Opening {q}, sir."
+    # "youtube lofi beats" — site name + query -> search ON that site.
+    first, _, rest = q.partition(" ")
+    if first in _SITE_SEARCH and rest:
+        import urllib.parse
+        webbrowser.open_new_tab(
+            _SITE_SEARCH[first].format(urllib.parse.quote_plus(rest)))
+        return f"Searching {first} for {rest}, sir."
 
     cmd = _resolve_app(q)
     if cmd is None:

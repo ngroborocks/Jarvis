@@ -42,10 +42,19 @@ def _ensure_page():
         raise registry.ToolError("playwright-not-installed") from e
     try:
         _pw = sync_playwright().start()
-        _context = _pw.chromium.launch_persistent_context(
-            user_data_dir=config.BROWSER_PROFILE_DIR,
-            headless=config.BROWSER_HEADLESS,
-        )
+        # channel="chrome" drives Neil's INSTALLED Chrome — no separate
+        # Chromium download needed. Falls back to bundled chromium if absent.
+        try:
+            _context = _pw.chromium.launch_persistent_context(
+                user_data_dir=config.BROWSER_PROFILE_DIR,
+                channel="chrome",
+                headless=config.BROWSER_HEADLESS,
+            )
+        except Exception:
+            _context = _pw.chromium.launch_persistent_context(
+                user_data_dir=config.BROWSER_PROFILE_DIR,
+                headless=config.BROWSER_HEADLESS,
+            )
         _page = _context.pages[0] if _context.pages else _context.new_page()
     except Exception as e:
         raise registry.ToolError(f"browser launch failed: {e}") from e
@@ -72,6 +81,70 @@ def _open_twitch_chat() -> str:
     return _open_url(config.TWITCH_CHAT_URL)
 
 
+# --- scripted page control (Phase 8 "act as me": search, click, type) --------
+
+_SEARCH_URLS = {
+    "youtube": "https://www.youtube.com/results?search_query={}",
+    "google": "https://www.google.com/search?q={}",
+    "amazon": "https://www.amazon.com/s?k={}",
+    "reddit": "https://www.reddit.com/search/?q={}",
+}
+
+# Domain-aware "first result" selectors; generic fallback = first main link.
+_FIRST_RESULT = {
+    "youtube.com": "ytd-video-renderer a#video-title",
+    "google.com": "div#search a:has(h3)",
+    "amazon.com": "div[data-component-type='s-search-result'] h2 a",
+    "reddit.com": "a[data-testid='post-title']",
+}
+
+
+def _web_search_site(site: str, query: str) -> str:
+    """Navigate the controlled browser to a search ON a specific site."""
+    import urllib.parse
+    tmpl = _SEARCH_URLS.get(site.strip().lower())
+    if tmpl is None:
+        raise registry.ToolError(f"no site-search template for {site!r}")
+    if not query.strip():
+        raise registry.ToolError("web_search_site: empty query")
+    with _lock:
+        page = _ensure_page()
+        page.goto(tmpl.format(urllib.parse.quote_plus(query.strip())),
+                  wait_until="domcontentloaded")
+    return f"Searched {site} for {query}"
+
+
+def _web_click_first() -> str:
+    """Click the first result on the current page (domain-aware selectors)."""
+    with _lock:
+        page = _ensure_page()
+        host = (page.url.split("//")[-1].split("/")[0]).removeprefix("www.")
+        sel = next((s for d, s in _FIRST_RESULT.items() if d in host),
+                   "main a[href], a[href]")
+        try:
+            el = page.locator(sel).first
+            el.wait_for(state="visible", timeout=8000)
+            title = (el.inner_text(timeout=2000) or "").strip()[:60]
+            el.click()
+        except Exception as e:
+            raise registry.ToolError(f"couldn't click the first result: {e}") from e
+    return f"Opened the first result{': ' + title if title else ''}"
+
+
+def _web_type(text: str) -> str:
+    with _lock:
+        page = _ensure_page()
+        page.keyboard.type(text, delay=20)
+    return f"Typed {text[:40]!r}"
+
+
+def _web_press(key: str) -> str:
+    with _lock:
+        page = _ensure_page()
+        page.keyboard.press(key.strip() or "Enter")
+    return f"Pressed {key}"
+
+
 def shutdown() -> None:
     """Close the browser context cleanly (called on supervisor exit if needed)."""
     global _pw, _context, _page
@@ -89,3 +162,9 @@ def shutdown() -> None:
 registry.register("open_url", _open_url, description="Open or navigate the browser to a URL.")
 registry.register("open_twitch_chat", _open_twitch_chat,
                   description="Open the configured Twitch chat popout.")
+registry.register("web_search_site", _web_search_site,
+                  description="Search ON a site (youtube/google/amazon/reddit) in the controlled browser.")
+registry.register("web_click_first", _web_click_first,
+                  description="Click the first result on the current browser page.")
+registry.register("web_type", _web_type, description="Type text into the controlled browser page.")
+registry.register("web_press", _web_press, description="Press a key in the controlled browser page.")
