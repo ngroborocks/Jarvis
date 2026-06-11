@@ -60,17 +60,28 @@ _SEARCH_INTENT = re.compile(
 
 _AGENT_SYS = (
     llm.PERSONA + " You can also operate the computer with the provided "
-    "tools. Use a tool ONLY when the user asks you to DO something (open, "
-    "close, minimize, restore, focus, find, search, show). When they are "
-    "chatting, thanking you, acknowledging, or asking a question, reply "
-    "normally and call NO tool. HARD HONESTY RULE: the tool results in this "
-    "conversation are the ONLY actions that actually happened — if you did "
-    "not call a tool, nothing was done, so NEVER claim you opened, added, "
-    "removed, searched, or changed anything. If you lack a tool for a "
-    "request, say you can't do that yet. Never invent tool names, never "
-    "mention tools by name — just speak outcomes. After acting, confirm "
-    "briefly."
+    "tools. You ARE installed on the user's PC with REAL access through "
+    "those tools: you CAN search, list, open and read his files "
+    "(file_search, folder_list, file_open, file_read), manage windows, and "
+    "open apps and sites — never say you are 'just an AI' or that you "
+    "cannot access the computer. Use a tool ONLY when the user asks you to "
+    "DO something (open, close, minimize, restore, focus, find, search, "
+    "show). When they are chatting, thanking you, acknowledging, or asking "
+    "a question, reply normally and call NO tool. HARD HONESTY RULE: the "
+    "tool results in this conversation are the ONLY actions that actually "
+    "happened — if you did not call a tool, nothing was done, so NEVER "
+    "claim you opened, added, removed, searched, or changed anything. If "
+    "you lack a tool for a request, say you can't do that yet. Never invent "
+    "tool names, never mention tools by name — just speak outcomes. After "
+    "acting, confirm briefly."
 )
+
+# Alignment-reflex refusals ("as an AI I can't access your files") — wrong
+# here: the tools ARE real access. One forceful retry usually snaps it out.
+_REFUSAL_RE = re.compile(
+    r"(as an ai|i (cannot|can't|am unable to) (access|open|browse|see|reach)|"
+    r"i (don't|do not) have (direct |the )?(access|ability)|"
+    r"no access to your (files|computer))", re.I)
 
 # Acknowledgements / fillers never reach the tool loop at all (a small model
 # sometimes fires a pointless tool on "thanks" — deterministic guard).
@@ -297,9 +308,26 @@ def respond(user_text: str) -> str:
 
         if not calls:
             reply = (msg.get("content") or "").strip() or "Sir?"
-            llm._publish_stats(resp)
-            llm.record_exchange(user_text, reply)
-            return reply
+            if _REFUSAL_RE.search(reply):
+                # It denied having computer access — false. Retry once with a
+                # direct reminder; take whatever the retry produces.
+                print("[agent] refusal reflex detected — retrying with nudge")
+                msgs.append({"role": "assistant", "content": reply})
+                msgs.append({"role": "user", "content":
+                             "You DO have real access via your tools "
+                             "(file_search, folder_list, file_open, "
+                             "file_read, app_open...). Do the request now "
+                             "using them, or say plainly you lack a tool "
+                             "for it."})
+                resp = ollama.chat(model=llm.MODEL, messages=msgs,
+                                   tools=_schemas(search_ok))
+                msg = resp["message"]
+                calls = list(msg.get("tool_calls") or [])
+            if not calls:
+                reply = (msg.get("content") or "").strip() or "Sir?"
+                llm._publish_stats(resp)
+                llm.record_exchange(user_text, reply)
+                return reply
 
         # Execute the requested tools (capped), then get the spoken wrap-up.
         actions: list[str] = []

@@ -132,6 +132,11 @@ _BRIEFING_TRIGGERS = ("how's everything", "how is everything", "daily briefing",
                       "morning briefing", "status report", "give me a briefing",
                       "how are things", "how's our app doing", "sitrep")
 
+# Thought-log day summary (memory/thoughts/).
+_DAY_SUMMARY_TRIGGERS = ("summarize your day", "summarize today",
+                         "what did you do today", "what have you done today",
+                         "recap your day", "recap today")
+
 # Desktop control (Phase 4D): real window management + app/site opening.
 _WINDOW_VERBS = (
     ("unminimize ", "window_restore"), ("un-minimize ", "window_restore"),
@@ -411,7 +416,12 @@ def _turn_error_reply(e: Exception) -> str:
 #   JARVIS_BARGE_IN=on|off   JARVIS_BARGE_THRESH=0.55   JARVIS_BARGE_HOLD=0.4
 _BARGE_IN = os.getenv("JARVIS_BARGE_IN", "on").strip().lower() in (
     "on", "1", "true", "yes")
-_BARGE_THRESH = float(os.getenv("JARVIS_BARGE_THRESH", "0.45"))
+# Threshold: ADAPTIVE by default. Real speech at desk distance lands ~0.15-0.35
+# on the monitor's scale — the old fixed 0.45 was physically unreachable (root
+# cause of "I can't cut it out"). Each utterance we sample the room baseline
+# (speaker bleed included) for 0.5s, then trigger on a clear rise above it.
+# Set JARVIS_BARGE_THRESH for a fixed absolute override.
+_BARGE_THRESH_ENV = os.getenv("JARVIS_BARGE_THRESH", "").strip()
 _BARGE_HOLD_S = float(os.getenv("JARVIS_BARGE_HOLD", "0.25"))
 _BARGE_DEBUG = os.getenv("JARVIS_BARGE_DEBUG", "").strip() == "1"
 _mic_monitor = None                  # set by _start_mic_publisher
@@ -426,6 +436,22 @@ def _start_barge_watch():
     done = threading.Event()
 
     def _watch():
+        # Calibrate against THIS utterance's baseline (room + speaker bleed).
+        samples = []
+        t0 = time.time()
+        while time.time() - t0 < 0.5 and not done.is_set():
+            try:
+                samples.append(_mic_monitor.level() or 0.0)
+            except Exception:
+                return
+            time.sleep(0.05)
+        base = sorted(samples)[len(samples) // 2] if samples else 0.05
+        if _BARGE_THRESH_ENV:
+            trigger = float(_BARGE_THRESH_ENV)
+        else:
+            trigger = max(base * 2.5, base + 0.12, 0.15)
+        if _BARGE_DEBUG:
+            print(f"[barge-in] baseline {base:.2f} -> trigger {trigger:.2f}")
         hot, peak = 0.0, 0.0
         while not done.is_set():
             try:
@@ -433,7 +459,7 @@ def _start_barge_watch():
             except Exception:
                 return
             peak = max(peak, lvl)
-            hot = hot + 0.05 if lvl >= _BARGE_THRESH else 0.0
+            hot = hot + 0.05 if lvl >= trigger else 0.0
             if hot >= _BARGE_HOLD_S:
                 print("[barge-in] voice detected — interrupting")
                 state_bus.event("barge-in interrupt")
@@ -441,9 +467,8 @@ def _start_barge_watch():
                 return
             time.sleep(0.05)
         if _BARGE_DEBUG:
-            # Tuning aid: shows how loud the room got vs the threshold.
             print(f"[barge-in] peak this utterance: {peak:.2f} "
-                  f"(threshold {_BARGE_THRESH})")
+                  f"(trigger {trigger:.2f})")
 
     threading.Thread(target=_watch, daemon=True, name="barge-in").start()
     return done
@@ -502,8 +527,9 @@ def _start_mic_publisher(recorder) -> None:
                 time.sleep(0.05)
 
         threading.Thread(target=_pump, daemon=True, name="mic-level").start()
-        print("[barge-in] armed — talk over me to interrupt "
-              f"(thresh {_BARGE_THRESH}, hold {_BARGE_HOLD_S}s)"
+        thresh_desc = (_BARGE_THRESH_ENV or "adaptive")
+        print(f"[barge-in] armed — talk over me to interrupt "
+              f"(thresh {thresh_desc}, hold {_BARGE_HOLD_S}s)"
               if _BARGE_IN else "[barge-in] disabled (JARVIS_BARGE_IN=off)")
     except Exception as e:
         print(f"[loop] mic-level publisher disabled (non-fatal): {e}")
@@ -567,6 +593,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         user_text = listen_for_followup(recorder, FOLLOW_UP_TIMEOUT)
                         continue
                 t_low = user_text.strip().lower()
+                brain_lane = None          # set when the LLM/agent answers
                 ai_req = _ai_provider_request(user_text)
                 search_query = _websearch_query(user_text)
                 file_req = _file_op(user_text)
@@ -582,6 +609,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_learn_resume = any(t in t_low for t in _LEARN_RESUME_TRIGGERS)
                 is_learn_pause = any(t in t_low for t in _LEARN_PAUSE_TRIGGERS)
                 is_briefing = any(t in t_low for t in _BRIEFING_TRIGGERS)
+                is_day_summary = any(t in t_low for t in _DAY_SUMMARY_TRIGGERS)
                 is_jobstatus = any(t in t_low for t in _JOBSTATUS_TRIGGERS)
                 is_calendar = any(t in t_low for t in _CALENDAR_TRIGGERS)
                 is_email = any(t in t_low for t in _EMAIL_TRIGGERS)
@@ -603,7 +631,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or datetime_reply is not None
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
-                              or is_learn_pause or is_briefing or is_jobstatus
+                              or is_learn_pause or is_briefing or is_day_summary
+                              or is_jobstatus
                               or is_calendar or is_email or is_email_send
                               or type_req is not None or task_text is not None
                               or is_tab_close or is_browser_close
@@ -615,6 +644,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     from copilot import briefing as copilot_briefing
                     state_bus.event("briefing requested")
                     reply = copilot_briefing.briefing()
+                elif is_day_summary:
+                    from brain import thoughts
+                    reply = thoughts.summarize_today()
                 elif task_text is not None:
                     from agents import taskboard
                     state_bus.event(f"task: {task_text[:30]}")
@@ -740,14 +772,17 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         rag_topic = None
                     if rag_topic:
                         from learning import researcher
+                        brain_lane = "rag"
                         reply = researcher.answer(rag_topic, user_text)
                     elif _AGENT_TOOLS:
+                        brain_lane = "agent"
                         # Brain Routing v2: the local model gets the safe tool
                         # registry — it acts on natural phrasing the keyword
                         # fast-path above didn't catch, or just chats.
                         from brain import agent
                         reply = agent.respond(user_text)
                     else:
+                        brain_lane = "chat"
                         reply = llm.think(user_text)
             except Exception as e:
                 # One bad turn must never kill the session (rule: stay killable,
@@ -783,10 +818,40 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 reply += (" Tell me what to do — say it as a command — "
                           "and I'll remember it for next time.")
 
+            # Lane label for the thought log (which subsystem answered).
+            lane = brain_lane or (
+                "time" if datetime_reply is not None else
+                "task" if task_text is not None else
+                "desktop" if desktop_req is not None else
+                "dispatch" if _is_dispatch(user_text) else
+                "search" if (search_query is not None or ai_req is not None) else
+                "files" if file_req is not None else
+                "email" if (is_email or is_email_send) else
+                "calendar" if is_calendar else
+                "briefing" if is_briefing else
+                "learning" if (learn_topic or know_topic or is_learn_progress
+                               or is_learn_resume or is_learn_pause) else
+                "routine" if routine_reply is not None else "other")
+
             print(f"Jarvis: {reply}")
             if reply:
                 state_bus.event(f"reply: {reply[:40]}")
                 _say(speak, recorder, reply)
+                # Thought log: every turn, every lane (memory/thoughts/).
+                try:
+                    from brain import thoughts
+                    thoughts.log_turn(user_text, reply, lane)
+                except Exception:
+                    pass
+                # Sync gap fix: trigger-lane replies (desktop/tasks/email/...)
+                # were spoken but never entered working memory or the journal,
+                # so the model didn't KNOW what it had just done. The brain
+                # lanes (chat/agent) record themselves.
+                if brain_lane in (None, "rag"):   # rag doesn't self-record
+                    try:
+                        llm.record_exchange(user_text, reply)
+                    except Exception:
+                        pass
 
             if STOP.is_set():
                 break

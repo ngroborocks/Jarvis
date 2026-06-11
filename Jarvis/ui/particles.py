@@ -150,15 +150,24 @@ class ParticleSphere:
             size = max(1, int(2.4 * depth))
             pygame.draw.circle(surface, col, (int(px), int(py)), size)
 
-    @staticmethod
-    def _blit_glow(surface, center, radius, color, alpha):
-        """Smooth halo: one FIXED-size cached gradient sprite, scaled to the
-        exact radius every frame (no size buckets = no breathing 'stages').
-        Base sprite is 512px and we scale DOWN with smoothscale — scaling the
-        old 128px sprite UP was the pixelation Neil saw."""
-        r = max(4, int(radius))
-        base = theme.glow_sprite(512, color, max(5, int(alpha) // 5 * 5))
-        s = pygame.transform.smoothscale(base, (r * 2, r * 2))
+    # Scaled-glow cache: smoothscale from the 512px master is high quality but
+    # costs ~1-2ms — doing it 4x per frame was choppiness root cause #2. With
+    # 2px radius buckets the scale runs ONCE per size and the steps are
+    # invisible (the old visible 'stages' were 8px buckets).
+    _scaled_cache: dict = {}
+
+    @classmethod
+    def _blit_glow(cls, surface, center, radius, color, alpha):
+        r = max(4, int(radius) // 2 * 2)
+        a = max(5, int(alpha) // 5 * 5)
+        key = (r, color, a)
+        s = cls._scaled_cache.get(key)
+        if s is None:
+            if len(cls._scaled_cache) > 256:
+                cls._scaled_cache.clear()
+            base = theme.glow_sprite(512, color, a)      # hi-res master
+            s = pygame.transform.smoothscale(base, (r * 2, r * 2))
+            cls._scaled_cache[key] = s
         surface.blit(s, (center[0] - r, center[1] - r),
                      special_flags=pygame.BLEND_ADD)
 

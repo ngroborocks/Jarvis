@@ -26,6 +26,10 @@ journal.md
 memory/topics/
 Jarvis/memory/topics/
 
+# --- Thought logs (daily activity records) ---
+memory/thoughts/
+Jarvis/memory/thoughts/
+
 # --- Runtime ledgers ---
 agents_budget.json
 
