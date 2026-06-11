@@ -205,7 +205,7 @@ _ACTION_WORDS = ("open", "close", "minimize", "maximize", "restore", "focus",
 
 
 def _wants_smart_lane(text: str) -> bool:
-    if _SMART_LANE != "grok":
+    if _SMART_LANE in ("off", "0", "no", "false"):
         return False
     t = text.lower()
     if any(w in t for w in _ACTION_WORDS):
@@ -213,10 +213,59 @@ def _wants_smart_lane(text: str) -> bool:
     if len(text.split()) < 9:
         return False
     try:
-        from tools import search_router, ai_search
-        return search_router.is_complex(text) and ai_search.has_key("grok")
+        from tools import search_router
+        return search_router.is_complex(text)
     except Exception:
         return False
+
+
+def _ask_claude(question: str) -> str | None:
+    """Smart-lane backstop: one-shot question to the signed-in Claude CLI —
+    runs on Neil's Claude subscription (no API key, no extra bill). Used only
+    when Grok and Gemini are both unavailable. Returns None on any failure."""
+    import subprocess
+    from agents import config as acfg
+    from security.paths import assert_safe_workdir, check_command_safety
+    model = _os.getenv("JARVIS_SMART_CLAUDE_MODEL", "claude-sonnet-4-6")
+    cmd = [acfg.CLAUDE_BIN, "-p",
+           "Answer in at most three spoken sentences, no markdown: " + question,
+           "--output-format", "json", "--model", model, "--max-turns", "1"]
+    try:
+        assert_safe_workdir(acfg.CLAUDE_WORKDIR)
+        check_command_safety(cmd)
+        _os.makedirs(acfg.CLAUDE_WORKDIR, exist_ok=True)
+        proc = subprocess.run(cmd, cwd=acfg.CLAUDE_WORKDIR,
+                              capture_output=True, text=True, timeout=90)
+        data = json.loads(proc.stdout)
+        if data.get("is_error"):
+            return None
+        out = (data.get("result") or "").strip()
+        return out[:600] or None
+    except Exception as e:
+        print(f"[agent] claude backstop failed: {type(e).__name__}: {e}")
+        return None
+
+
+def _smart_answer(text: str) -> str | None:
+    """Escalation chain for complex questions (Neil's order):
+    Grok -> Gemini -> Claude CLI (subscription) -> None (caller goes local).
+    NOTE: each step sends the utterance to that cloud provider."""
+    for provider in ("grok", "gemini"):
+        try:
+            from tools import ai_search
+            if not ai_search.has_key(provider):
+                continue
+            reply = registry.run("ai_search", text, provider=provider,
+                                 allow_gated=True)
+            print(f"[agent] smart lane: {provider} answered")
+            return reply
+        except Exception as e:
+            print(f"[agent] smart lane {provider} unavailable: {e}")
+    reply = _ask_claude(text)
+    if reply:
+        print("[agent] smart lane: claude (subscription) answered")
+        return reply
+    return None
 
 
 def respond(user_text: str) -> str:
@@ -227,15 +276,11 @@ def respond(user_text: str) -> str:
         return llm.think(user_text)               # pure chat lane, no tools
 
     if _wants_smart_lane(user_text):
-        # NOTE: this sends the utterance to xAI (cloud). Neil opted in.
-        try:
-            reply = registry.run("ai_search", user_text, provider="grok",
-                                 allow_gated=True)
-            print("[agent] smart lane: grok answered")
+        reply = _smart_answer(user_text)
+        if reply:
             llm.record_exchange(user_text, reply)
             return reply
-        except Exception as e:
-            print(f"[agent] smart lane unavailable ({e}) — answering locally")
+        print("[agent] smart lane exhausted — answering locally")
 
     search_ok = bool(_SEARCH_INTENT.search(user_text))
 

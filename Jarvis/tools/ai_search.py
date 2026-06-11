@@ -86,17 +86,32 @@ def _grok(query: str) -> str:
     if not config.GROK_API_KEY:
         raise NoProviderKey("no GROK_API_KEY / XAI_API_KEY configured")
     url = "https://api.x.ai/v1/chat/completions"
+    # NOTE: xAI retired the old "search_parameters" Live Search (HTTP 410,
+    # confirmed 2026-06-10) — web grounding now lives in their Agent Tools
+    # API. Plain chat completion still works; grok-4 answers from its own
+    # knowledge. Wire the Agent Tools API later if live grounding is needed.
     payload = {
         "model": config.GROK_MODEL,
         "messages": [{"role": "system", "content": _SYS},
                      {"role": "user", "content": query}],
-        "search_parameters": {"mode": "auto"},      # xAI live search
         "stream": False,
     }
     try:
         data = _http_json(url, payload,
                           {"Authorization": f"Bearer {config.GROK_API_KEY}"})
         return data["choices"][0]["message"]["content"].strip()[:600]
+    except urllib.error.HTTPError as e:
+        # Surface xAI's actual error body — a bare "410 Gone" hid the real
+        # cause once (a credit-less team). The body names it plainly.
+        try:
+            body = e.read().decode("utf-8", errors="ignore")[:200]
+        except Exception:
+            body = ""
+        if "credit" in body.lower() or "license" in body.lower():
+            raise registry.ToolError(
+                "Grok's API needs credits on your xAI team (separate from "
+                "Grok Pro) — console.x.ai.") from e
+        raise registry.ToolError(f"Grok search failed: HTTP {e.code} {body}") from e
     except Exception as e:
         raise registry.ToolError(f"Grok search failed: {e}") from e
 

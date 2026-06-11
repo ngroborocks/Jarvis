@@ -69,14 +69,23 @@ def _play_blocking(arr: "np.ndarray", sr: int) -> bool:
 # --------------------------------------------------------------------------- #
 
 async def _edge_fetch(text: str) -> bytes:
+    import contextlib
     import edge_tts
     buf = bytearray()
     com = edge_tts.Communicate(text, _EDGE_VOICE, rate=_EDGE_RATE)
-    async for chunk in com.stream():
-        if chunk["type"] == "audio":
-            buf.extend(chunk["data"])
-        if STOP.is_set():
-            break
+    gen = com.stream()
+    try:
+        async for chunk in gen:
+            if chunk["type"] == "audio":
+                buf.extend(chunk["data"])
+            if STOP.is_set():
+                break
+    finally:
+        # Close the generator even when STOP breaks us out mid-stream —
+        # otherwise aiohttp leaves an unclosed session + pending task noise
+        # at shutdown.
+        with contextlib.suppress(Exception):
+            await gen.aclose()
     return bytes(buf)
 
 
