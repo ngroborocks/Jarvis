@@ -347,3 +347,54 @@ should be confirmed on Mick's machine:
   `CUDA_VISIBLE_DEVICES=<idx>` (the launcher prints the hint). Wiring this is a
   Phase-1 Supervisor job.
 - **Whisper model size**: defaults to `small`; tune for latency vs accuracy.
+
+---
+
+## Phase 5 v3 — cinematic HUD + voice/stability upgrades (2026-06-10)
+
+- **HUD redesign**: top status bar with CPU/RAM/GPU pills, COMM LOG chat
+  bubbles, SYSTEM VITALS ring gauges (incl. GPU utilization), PROXIMITY radar,
+  PROCESSES mini task-manager (top 5 by CPU), bottom dock with live waveform,
+  neutron-star orb (nucleus + counter-rotating shells + electron orbits),
+  neural-lattice background, boot/bloom animations, scanlines. 60 fps; all
+  system polling moved off the render thread (fixes the visible hitching).
+- **Voice**: TTS defaults to the Edge neural voice `en-GB-RyanNeural`
+  (`JARVIS_TTS_BACKEND=edge`), falling back to local Kokoro automatically when
+  offline. STT defaults to `small.en` + float16 on GPU (`JARVIS_STT_MODEL`,
+  `JARVIS_STT_SILENCE`).
+- **Stability**: one bad turn can no longer kill the session (per-turn error
+  containment; a dead Ollama is announced, not fatal). The Supervisor
+  auto-starts Ollama at boot if it's down (`OLLAMA_BIN` to override the path).
+- **Kill switches (F5–F8)**: `F5` STOP · `F6` FORGET · `F7` spoken EXIT ·
+  `F8` INSTANT EXIT from any application (kills the overlay child too).
+  In the overlay window: `F11` toggles fullscreen/windowed, `ESC`/`Q` closes it.
+
+Test: run, watch the boot animation, say "Hey Jarvis — what time is it?",
+check the PROCESSES panel populates, press F8 from another window.
+
+## Phase 6 — Deep Learning Mode ("Jarvis, learn X")
+
+- Say **"learn about X"** / "study X" — a background research agent generates
+  sub-queries (local LLM), searches (Grok/Gemini if keyed, DuckDuckGo free),
+  summarizes, embeds (Ollama embeddings; hashing fallback offline) into
+  `memory/topics/<slug>/` (gitignored). Progress drives the HUD objective bar.
+- **"what do you know about X"** — overview from the topic store.
+  **"learning progress"** — status of all topics. **"pause/resume learning"**.
+  STOP (F8) also pauses; runs resume from their checkpoint.
+- Any later question that names a learned topic is answered by **RAG** over the
+  topic store via the local model.
+
+Test: "learn about coffee roasting" → wait a few minutes → "what do you know
+about coffee roasting", then "how is the learning going".
+
+## Phase 7 — Desktop Co-Pilot (core)
+
+- **"how's everything" / "status report" / "morning briefing"** — a spoken
+  cross-source briefing: system load/temps, top processes, storage, agent
+  budget, job-sandbox activity, learning status. Sources are pluggable
+  (`copilot/sources.py`); a missing key just skips that section (calendar,
+  email, Spotify, Steam are clean stubs until keys are added).
+- **Proactive daily briefing**: set `JARVIS_BRIEFING_TIME=08:30` in `.env`.
+- All sources are read-only (Phase 7 hard rule).
+
+Test: say "status report"; set `JARVIS_BRIEFING_TIME` a minute ahead and wait.

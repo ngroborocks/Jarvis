@@ -22,6 +22,10 @@ models/
 # --- Working memory (wiped/rebuilt at runtime; see CLAUDE.md memory tiers) ---
 journal.md
 
+# --- Phase 6 learned-topic stores (can be large; survive FORGET) ---
+memory/topics/
+Jarvis/memory/topics/
+
 # --- Runtime ledgers ---
 agents_budget.json
 
