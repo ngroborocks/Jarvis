@@ -54,12 +54,22 @@ def _ticker(task: dict) -> None:
         time.sleep(2.0)
 
 
+# Tiered crew (Neil's design): the best model MANAGES, cheaper models work.
+# The manager job runs on JARVIS_TASK_MANAGER_MODEL (Fable); its prompt tells
+# it to delegate substantial sub-work to Sonnet subagents and simple leaf
+# lookups to Haiku — best brain plans, cheap brains grind, budget stretches.
+MANAGER_MODEL = os.getenv("JARVIS_TASK_MANAGER_MODEL", "claude-fable-5")
+
+
 def _task_prompt(text: str, wrapping_hint: bool) -> str:
     p = (f"Autonomous voice task from Neil: {text}\n\n"
          f"Work entirely inside the current directory (your sandbox). Be "
-         f"decisive — do the work, don't ask questions. If the task naturally "
-         f"splits into independent parts, you MAY spawn parallel subagents "
-         f"with your Task tool (at most 3). Produce concrete artifacts "
+         f"decisive — do the work, don't ask questions. You are the MANAGER. "
+         f"If the task naturally splits, delegate with your Task tool (at "
+         f"most 3 subagents in parallel): use model 'sonnet' for substantial "
+         f"sub-work (writing, research, code) and model 'haiku' for simple "
+         f"leaf jobs (lookups, formatting, checklists). Keep the planning "
+         f"and final synthesis to yourself. Produce concrete artifacts "
          f"(files, notes, plans) in the sandbox and finish with a 2-3 "
          f"sentence spoken-style summary of what you did.")
     if wrapping_hint:
@@ -78,6 +88,12 @@ def submit(text: str, speak) -> str:
         return (f"That would exceed today's agent budget, sir — "
                 f"{budget.spent_today():.2f} of {config.BUDGET_USD:.2f} "
                 f"dollars used.")
+    # Clear any stale WRAP_UP signal from a previous low-budget episode —
+    # otherwise every future task would obediently stop early forever.
+    try:
+        os.remove(os.path.join(config.CLAUDE_WORKDIR, "WRAP_UP.txt"))
+    except OSError:
+        pass
     task = {"label": text[:48], "pct": 2.0, "status": "running",
             "t0": time.time(), "est_s": 5 * 60.0, "done": False}
     with _lock:
@@ -100,7 +116,8 @@ def submit(text: str, speak) -> str:
         except Exception:
             pass
 
-    ack = dispatch.dispatch(_task_prompt(text, wrapping_hint=True), on_done)
+    ack = dispatch.dispatch(_task_prompt(text, wrapping_hint=True), on_done,
+                            model=MANAGER_MODEL)
     if not ack.startswith("On it"):
         with _lock:
             task["status"] = "failed"

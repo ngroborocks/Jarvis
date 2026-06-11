@@ -103,15 +103,19 @@ def make_recorder(
     if dropped:
         print(f"[stt] note: installed RealtimeSTT lacks {dropped} — skipped")
     filtered = {k: v for k, v in kwargs.items() if k in accepted}
-    try:
-        return AudioToTextRecorder(**filtered)
-    except Exception as e:
-        # Safety ladder: an unknown model name (or download failure) must not
-        # kill boot — drop to the previous known-good model.
-        fallback = "medium.en" if model != "medium.en" else "small.en"
-        print(f"[stt] {model!r} failed ({e}) — falling back to {fallback}")
-        filtered["model"] = fallback
-        return AudioToTextRecorder(**filtered)
+    # Safety ladder: an unknown model or failed download must not kill boot.
+    # small.en is the known-cached last resort (it has run on this machine).
+    ladder = [model] + [m for m in ("medium.en", "small.en") if m != model]
+    last_err = None
+    for i, m in enumerate(ladder):
+        filtered["model"] = m
+        try:
+            return AudioToTextRecorder(**filtered)
+        except Exception as e:
+            last_err = e
+            if i < len(ladder) - 1:
+                print(f"[stt] {m!r} failed ({e}) — falling back to {ladder[i + 1]!r}")
+    raise last_err
 
 
 def listen_for_followup(recorder, timeout: float) -> str | None:

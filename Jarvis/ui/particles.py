@@ -150,23 +150,28 @@ class ParticleSphere:
             size = max(1, int(2.4 * depth))
             pygame.draw.circle(surface, col, (int(px), int(py)), size)
 
-    # Scaled-glow cache: smoothscale from the 512px master is high quality but
-    # costs ~1-2ms — doing it 4x per frame was choppiness root cause #2. With
-    # 2px radius buckets the scale runs ONCE per size and the steps are
-    # invisible (the old visible 'stages' were 8px buckets).
+    # Scaled-glow cache: smoothscale from the master is high quality but costs
+    # ~1-2ms — doing it 4x per frame was choppiness root cause #2; 2px radius
+    # buckets make the scale run once per size. Masters are built ONCE PER
+    # COLOR at full alpha (review finding: keying 512px masters by eased alpha
+    # buckets rebuilt ~15ms gradients mid-animation and leaked tens of MB);
+    # brightness is applied at cache time by multiplying RGB on the small copy.
     _scaled_cache: dict = {}
 
     @classmethod
     def _blit_glow(cls, surface, center, radius, color, alpha):
         r = max(4, int(radius) // 2 * 2)
-        a = max(5, int(alpha) // 5 * 5)
+        a = max(8, min(255, int(alpha) // 8 * 8))
         key = (r, color, a)
         s = cls._scaled_cache.get(key)
         if s is None:
-            if len(cls._scaled_cache) > 256:
+            if len(cls._scaled_cache) > 128:
                 cls._scaled_cache.clear()
-            base = theme.glow_sprite(512, color, a)      # hi-res master
+            base = theme.glow_sprite(320, color, 255)    # one master per color
             s = pygame.transform.smoothscale(base, (r * 2, r * 2))
+            if a < 250:
+                s = s.copy()
+                s.fill((a, a, a, 255), special_flags=pygame.BLEND_RGBA_MULT)
             cls._scaled_cache[key] = s
         surface.blit(s, (center[0] - r, center[1] - r),
                      special_flags=pygame.BLEND_ADD)

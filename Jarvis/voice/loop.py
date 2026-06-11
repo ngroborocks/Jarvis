@@ -157,9 +157,25 @@ _TAB_RE = re.compile(
     r"(?: in (?:chrome|edge|opera|the browser))?$")
 
 
+_SITE_SEARCH_RE = re.compile(
+    r"^(?:open |do |run )?(?:a |an )?search(?: on| for)? "
+    r"(?P<site>youtube|amazon|google|reddit|github|twitch|spotify|maps)"
+    r"(?: for| on)? (?P<q>.+)$")
+_SITE_SEARCH_RE2 = re.compile(
+    r"^search (?P<q2>.+) on (?P<site2>youtube|amazon|google|reddit|github|"
+    r"twitch|spotify|maps)$")
+
+
 def _desktop_intent(text: str) -> tuple[str, str] | None:
     """Map an utterance to a desktop tool: (tool_name, arg) or None."""
     t = text.strip().lower().rstrip(".?!, ")
+    # site-specific search: "search youtube for lofi" / "search lofi on youtube"
+    m = _SITE_SEARCH_RE.match(t) or _SITE_SEARCH_RE2.match(t)
+    if m:
+        g = m.groupdict()
+        site = g.get("site") or g.get("site2")
+        q = g.get("q") or g.get("q2")
+        return ("browser_tab", f"{site} {q}")
     if any(k in t for k in _WINDOW_LIST_TRIGGERS):
         return ("window_list", "")
     for verb, tool in _WINDOW_VERBS:
@@ -380,10 +396,14 @@ def _do_ai_search(provider: str, query: str) -> str:
 
 
 def _strip_prefix(text: str, prefixes) -> str | None:
-    """Return the remainder after the first matching prefix, else None."""
+    """Return the remainder after the first matching prefix, else None.
+    WORD-BOUNDARY match only — 'studying' must not match the prefix 'study'
+    (that once turned 'tasks are done' into a paid Claude task 's are done')."""
     t = text.strip().lower()
     for pre in prefixes:
-        if t.startswith(pre):
+        if t == pre:
+            return ""
+        if t.startswith(pre + " ") or t.startswith(pre + ","):
             return text.strip()[len(pre):].strip(" ,.?")
     return None
 
@@ -446,6 +466,9 @@ def _start_barge_watch():
                 return
             time.sleep(0.05)
         base = sorted(samples)[len(samples) // 2] if samples else 0.05
+        # If the user is ALREADY talking during calibration, the baseline is
+        # their voice and the trigger would float out of reach — cap it.
+        base = min(base, 0.25)
         if _BARGE_THRESH_ENV:
             trigger = float(_BARGE_THRESH_ENV)
         else:
@@ -618,6 +641,12 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     file_req = None       # service words are never file ops
                 type_req = _TYPE_RE.match(user_text.strip().rstrip(".!?"))
                 task_text = _strip_prefix(user_text, _TASK_PREFIXES)
+                # MONEY GUARD: status questions must never become paid tasks
+                # ("task status" / "task board" stripped to "status"/"board").
+                if task_text is not None and (
+                        any(t in t_low for t in _JOBSTATUS_TRIGGERS)
+                        or task_text in ("", "status", "board", "list")):
+                    task_text = None
                 is_tab_close = any(t_low.startswith(t) or t == t_low
                                    for t in _TAB_CLOSE_TRIGGERS)
                 is_browser_close = any(t in t_low
@@ -819,19 +848,25 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                           "and I'll remember it for next time.")
 
             # Lane label for the thought log (which subsystem answered).
-            lane = brain_lane or (
-                "time" if datetime_reply is not None else
-                "task" if task_text is not None else
-                "desktop" if desktop_req is not None else
-                "dispatch" if _is_dispatch(user_text) else
-                "search" if (search_query is not None or ai_req is not None) else
-                "files" if file_req is not None else
-                "email" if (is_email or is_email_send) else
-                "calendar" if is_calendar else
-                "briefing" if is_briefing else
-                "learning" if (learn_topic or know_topic or is_learn_progress
-                               or is_learn_resume or is_learn_pause) else
-                "routine" if routine_reply is not None else "other")
+            # Inside its own guard: an exception EARLY in the turn leaves these
+            # names unbound, and an unhandled NameError here would kill the
+            # whole session (defeating the per-turn containment above).
+            try:
+                lane = brain_lane or (
+                    "time" if datetime_reply is not None else
+                    "task" if task_text is not None else
+                    "desktop" if desktop_req is not None else
+                    "dispatch" if _is_dispatch(user_text) else
+                    "search" if (search_query is not None or ai_req is not None) else
+                    "files" if file_req is not None else
+                    "email" if (is_email or is_email_send) else
+                    "calendar" if is_calendar else
+                    "briefing" if is_briefing else
+                    "learning" if (learn_topic or know_topic or is_learn_progress
+                                   or is_learn_resume or is_learn_pause) else
+                    "routine" if routine_reply is not None else "other")
+            except Exception:
+                lane = "error"
 
             print(f"Jarvis: {reply}")
             if reply:

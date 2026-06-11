@@ -77,12 +77,12 @@ def status_text() -> str:
     return " ".join(parts) + "."
 
 
-def _build_cmd(prompt: str) -> list[str]:
+def _build_cmd(prompt: str, model: str | None = None) -> list[str]:
     return [
         config.CLAUDE_BIN,
         "-p", prompt,
         "--output-format", "json",
-        "--model", config.CLAUDE_MODEL,
+        "--model", model or config.CLAUDE_MODEL,
         "--max-turns", str(config.CLAUDE_MAX_TURNS),
         "--permission-mode", config.CLAUDE_PERMISSION_MODE,
     ]
@@ -108,12 +108,12 @@ def _parse(proc: subprocess.CompletedProcess) -> JobResult:
 
 
 def _run(prompt: str, on_done: Callable[[JobResult], None],
-         job: dict | None = None) -> None:
+         job: dict | None = None, model: str | None = None) -> None:
     try:
         env = os.environ.copy()
         if config.ANTHROPIC_API_KEY:
             env["ANTHROPIC_API_KEY"] = config.ANTHROPIC_API_KEY
-        cmd = _build_cmd(prompt)
+        cmd = _build_cmd(prompt, model)
         # Rule #8, agent layer: the job must run OUTSIDE the Jarvis folder, and no
         # argument may reference it. Re-checked here (defence in depth) even though
         # dispatch() already validated the workdir before spawning this thread.
@@ -150,12 +150,14 @@ def _run(prompt: str, on_done: Callable[[JobResult], None],
     on_done(result)
 
 
-def dispatch(prompt: str, on_done: Callable[[JobResult], None]) -> str:
+def dispatch(prompt: str, on_done: Callable[[JobResult], None],
+             model: str | None = None) -> str:
     """
     Fire a headless Claude job on a background thread (non-blocking).
 
     Budget is checked HERE, before any spend. Returns an immediate, speakable
     acknowledgement; the real result is delivered later via on_done.
+    `model` overrides CLAUDE_MODEL for this job (taskboard manager tiering).
     """
     # Auth gate. In api_key mode we need a key; in subscription mode we rely on
     # the signed-in `claude` CLI session, so no key is required here.
@@ -177,7 +179,7 @@ def dispatch(prompt: str, on_done: Callable[[JobResult], None]) -> str:
     job = _job_register(prompt)
     threading.Thread(
         target=_run,
-        args=(prompt, on_done, job),
+        args=(prompt, on_done, job, model),
         daemon=True,
         name="claude-dispatch",
     ).start()

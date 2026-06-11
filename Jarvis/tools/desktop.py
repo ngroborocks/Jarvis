@@ -110,6 +110,19 @@ _SITES = {
     "whatsapp": "https://web.whatsapp.com", "spotify web": "https://open.spotify.com",
 }
 
+# Site-specific search URLs: "search youtube for lofi" must search ON
+# YouTube, not Google-search the words ("it couldn't do that" — Neil).
+_SITE_SEARCH = {
+    "youtube": "https://www.youtube.com/results?search_query={}",
+    "amazon": "https://www.amazon.com/s?k={}",
+    "google": "https://www.google.com/search?q={}",
+    "reddit": "https://www.reddit.com/search/?q={}",
+    "github": "https://github.com/search?q={}",
+    "twitch": "https://www.twitch.tv/search?term={}",
+    "spotify": "https://open.spotify.com/search/{}",
+    "maps": "https://www.google.com/maps/search/{}",
+}
+
 # Domains that are ENCYCLOPEDIAS, not destinations — a navigation lookup that
 # lands here is wrong ("open my calendar" once opened a Wikipedia article).
 _NO_NAV_DOMAINS = ("wikipedia.org", "fandom.com", "wiktionary.org",
@@ -343,14 +356,18 @@ def _browser_tab(url: str = "") -> str:
     target = url.strip()
     if target and target != "about:blank":
         if not target.startswith("http"):
+            import urllib.parse
             low = target.lower()
-            if low in _SITES:
+            # "youtube lofi beats" -> search ON YouTube (site-specific search)
+            first, _, rest = low.partition(" ")
+            if first in _SITE_SEARCH and rest:
+                target = _SITE_SEARCH[first].format(urllib.parse.quote_plus(rest))
+            elif low in _SITES:
                 target = _SITES[low]
             elif "." in low.split()[0] and " " not in low:
                 target = f"https://{target}"
             else:
                 # search terms ("bananas", "spacex ipo news") -> results tab
-                import urllib.parse
                 target = ("https://www.google.com/search?q="
                           + urllib.parse.quote_plus(target))
         try:
