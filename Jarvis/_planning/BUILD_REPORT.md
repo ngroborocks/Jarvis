@@ -404,3 +404,17 @@ empty deck, add validation (empty/one-sided), two-spec-form add + quiz, wiring.
 ### Tests — `tests.test_skills_meta` 6/6 PASS (offline; ollama probe stubbed):
 skill_list summary/search/no-match, usage_report, self_check up/down,
 dispatch_status, vault_review empty/populated, wiring + _SAFE_TOOLS.
+
+## Batch 11 — Entertainment: 4 skills (reuse-only)  — COMPLETE
+
+### What was built
+No new tools — all reuse: `streaming-control` (`obs_start_stream/stop/scene`),
+`gaming` + `music` (`app_open`), `recommendations` (gated `web_search` + smart
+lane). Rule #2 (no input into Valorant) documented on streaming-control.
+
+### Deferred (external account, need keys): Steam Web API library/playtime
+(`STEAM_API_KEY`); Spotify playback (`SPOTIFY_CLIENT_ID/SECRET` + OAuth). Both
+documented as gated TODOs; launching the apps works today.
+
+### Tests — `tests.test_skills_entertainment` 3/3 PASS (offline):
+wiring resolves, search gated + rule #2, Steam/Spotify add-ons not built.

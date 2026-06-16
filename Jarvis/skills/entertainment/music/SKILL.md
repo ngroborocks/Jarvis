@@ -1,14 +1,22 @@
 ---
 name: music
-description: Spotify control and recommendations.
+description: Open/control music playback.
+tools: app_open
 ---
 
 # Music
 
-Spotify control and recommendations.
+Open the music app by REUSING `app_open` ("open Spotify").
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Optional add-on (gated, needs keys + OAuth)
+Direct **play / pause / skip / search** uses the Spotify Web API and requires
+`SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET` and an OAuth consent (same shape as
+the Google link). Playback control is an external **account action**, so it would
+register `gated=True` and run only via explicit triggers. **Not built here** (no
+keys/OAuth wired) — flagged as a gated TODO; opening the app works today.
+
+## Failure modes (all spoken)
+- App not found → a spoken line from `app_open`, never a traceback.
 
 ## TODO
-- Flesh out the `music` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Gated Spotify control (play/pause/skip/search) once keys + OAuth are set.
