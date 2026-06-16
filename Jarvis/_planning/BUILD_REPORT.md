@@ -430,3 +430,20 @@ wiring resolves, search gated + rule #2, Steam/Spotify add-ons not built.
 
 ### Tests — `tests.test_skills_comm2` 3/3 PASS (offline; temp vault):
 contact validation/empty-lookup, roundtrip/no-match, wiring + deferred send.
+
+## Batch 13 — Expert-knowledge: 9 skills (3 info-only + 6 knowledge + calc) — COMPLETE
+
+### What was built
+- `tools/calculate.py` — `calculate(expr)`, **safe AST arithmetic (no `eval`)**,
+  offline, in `_SAFE_TOOLS`. Backs `math`.
+- **Info-only Boundaries tightened to domain:** `finance-markets` (no buy/sell/
+  hold, no sizing/prediction, no trades), `legal-reference` (no case-specific
+  counsel, not solicitor-client), `medical-reference` (no diagnosis/dosing, points
+  to emergency services).
+- **Open knowledge (smart lane + research RAG + gated search):** economics,
+  geopolitics, history, philosophy, `science-research` (reuses gated
+  `summarize_url`+`web_search`).
+
+### Tests — `tests.test_skills_expert` 5/5 PASS (offline):
+calculator arithmetic + failure/no-eval safety + _SAFE_TOOLS, domain boundaries,
+wiring.

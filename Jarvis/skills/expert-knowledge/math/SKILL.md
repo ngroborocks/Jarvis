@@ -1,14 +1,19 @@
 ---
 name: math
-description: Solve problems, explain concepts, and step through derivations.
+description: Solve and explain math; safe calculator.
+tools: calculate
 ---
 
 # Math
 
-Solve problems, explain concepts, and step through derivations.
+Two lanes:
+- **Compute** — `calculate(expr)` (`tools/calculate.py`) safely evaluates
+  arithmetic via an AST walk (no `eval`), offline, in `_SAFE_TOOLS`.
+- **Explain / derive** — step-by-step reasoning and proofs via the smart lane.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Failure modes (all spoken, never silent)
+- Empty / unparseable / unsupported expression → an explicit spoken line.
+- Division by zero → "That's a division by zero, sir." (no traceback).
 
 ## TODO
-- Flesh out the `math` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Symbolic math (sympy) behind a tool if Neil wants algebra/calculus solving.

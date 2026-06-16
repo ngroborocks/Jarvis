@@ -1,18 +1,28 @@
 ---
 name: finance-markets
-description: Track tickers, summarize earnings, and explain instruments. Information only, not financial advice.
+description: Explain instruments and summarize markets. Information only, not financial advice.
 ---
 
-# Finance Markets
+# Finance & Markets
 
-Track tickers, summarize earnings, and explain instruments. Information only, not financial advice.
+Explain financial instruments, summarize public market/earnings information, and
+define terms.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## How it's handled
+Grounded explanation via the **brain/smart lane**. For depth it can RAG over any
+topic Jarvis has **learned** (Phase-6 deep learning, `learning/researcher.answer`
++ `vault_recall`) and pull current sources via the **gated** `web_search`/`ai_search`
+on an explicit trigger. No automatic network — recency lookups are opt-in.
 
-## TODO
-- Flesh out the `finance-markets` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## Failure modes (all spoken)
+- No source / model issue → an explicit spoken line; the brain still answers from
+  its own knowledge rather than going silent.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Information only — NOT financial advice.** May explain instruments, summarize
+public earnings/filings, and report figures. Must NOT recommend buying/selling/
+holding, suggest allocations or position sizes, predict prices, or tailor
+guidance to Neil's finances; it never places trades or moves money. Defers any
+real investment decision to a licensed financial professional.
+
