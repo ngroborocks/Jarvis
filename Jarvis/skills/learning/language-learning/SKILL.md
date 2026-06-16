@@ -1,14 +1,20 @@
 ---
 name: language-learning
-description: Drills and conversation practice.
+description: Practice a language: translate, drill, quiz.
+tools: translate, flashcard_add
 ---
 
 # Language Learning
 
-Drills and conversation practice.
+Practice a language by REUSING existing tools — no new engine:
+- `translate` (local model) for words/phrases both directions.
+- `flashcard_add` to bank vocabulary as `term :: meaning` cards, reviewed via
+  `flashcard_quiz`.
+- The smart lane runs conversational drills and corrects Neil.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Gating / failure modes (all spoken)
+- `translate` is local (explicit trigger); flashcards are vault-backed. Each
+  degrades to a spoken line — no silent failures.
 
 ## TODO
-- Flesh out the `language-learning` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Track a per-language deck and a daily practice streak (needs a clock).

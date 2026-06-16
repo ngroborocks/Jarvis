@@ -376,3 +376,16 @@ and `focus` **pomodoro timer**.
 ### Tests — `tests.test_skills_productivity2` 4/4 PASS (offline; temp vault):
 journaling empty/roundtrip/vault-durable, reminders empty/roundtrip/honest-defer,
 wiring + _SAFE_TOOLS.
+
+## Batch 9 — Learning: 5 skills (flashcards + reuse)  — COMPLETE
+
+### What was built
+- `tools/flashcards.py` — `flashcard_add`/`flashcard_quiz`, deck in
+  `vault/flashcards.md` (reuses `vault.VAULT_DIR`). In `_SAFE_TOOLS`,
+  FORGET-protected.
+- Reuse-only skills: `language-learning` (`translate` + `flashcard_add`),
+  `skill-tracker` (`journal_add` + `vault_recall`), `explainer`/`tutor`
+  (`vault_recall` + research-lane RAG via `learning/researcher`).
+
+### Tests — `tests.test_skills_learning` 4/4 PASS (offline; temp vault):
+empty deck, add validation (empty/one-sided), two-spec-form add + quiz, wiring.

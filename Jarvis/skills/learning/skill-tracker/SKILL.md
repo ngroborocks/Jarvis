@@ -1,14 +1,23 @@
 ---
 name: skill-tracker
-description: Track what you are learning.
+description: Track what Neil is learning and progress.
+tools: journal_add, vault_recall
 ---
 
 # Skill Tracker
 
-Track what you are learning.
+Track the skills/topics Neil is working on and his progress over time, by
+REUSING the vault: `journal_add` logs a dated practice note, `vault_recall`
+surfaces past entries, and (for Phase-6 deep-learning topics)
+`researcher.progress_report` / `researcher.knows` report what Jarvis has studied.
+The summary/insight is the smart lane.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## FORGET-ALL behavior
+Progress notes live in the FORGET-protected vault → they **survive FORGET-ALL**.
+
+## Failure modes (all spoken)
+- Empty log / nothing tracked yet → an explicit spoken line (from the reused
+  tools); never silent.
 
 ## TODO
-- Flesh out the `skill-tracker` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- A structured per-skill progress percentage with a spoken weekly recap.
