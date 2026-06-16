@@ -5,14 +5,18 @@ description: Password strength checks and breach lookup. Defensive only.
 
 # Password Hygiene
 
-Password strength checks and breach lookup. Defensive only.
+Explain good password practice and general breach-awareness concepts.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `password-hygiene` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing general guidance and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Defensive, information-only.** May explain strength, uniqueness, password
+managers, 2FA, and breach-awareness in general terms. Must NOT store, manage, or
+transmit Neil's actual passwords, attempt to crack or guess credentials, or
+perform any offensive action. It is not a password manager and never handles real
+secrets (rule #3).
