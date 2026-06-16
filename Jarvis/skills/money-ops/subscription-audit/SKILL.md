@@ -5,14 +5,17 @@ description: Find recurring charges. Information and organization only, not fina
 
 # Subscription Audit
 
-Find recurring charges. Information and organization only, not financial advice.
+Spot recurring charges in data Neil provides and flag candidates to review.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `subscription-audit` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing `journaling`/`notes` tools and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Information and organization only — NOT financial advice, and NO cancelling.**
+May identify and list recurring charges Neil surfaces. Must NOT cancel
+subscriptions, access billing accounts, or move money — cancelling is an external
+WRITE and is Neil's confirmed action. It flags; he decides.

@@ -447,3 +447,23 @@ contact validation/empty-lookup, roundtrip/no-match, wiring + deferred send.
 ### Tests — `tests.test_skills_expert` 5/5 PASS (offline):
 calculator arithmetic + failure/no-eval safety + _SAFE_TOOLS, domain boundaries,
 wiring.
+
+## Batch 14 — Health-wellness: 5 skills (info-only, tightened)  — COMPLETE
+fitness, nutrition, sleep, symptom-log, medication-tracker. All **information-
+only**, no action tool; Boundaries tightened per domain (no clinical advice /
+diagnosis / prescribing / dosing; severe symptoms → emergency services; defer to
+clinicians). Logging is via the existing `journaling`/`notes` tools (Neil's own
+data). Tests — `tests.test_skills_health` 1/1 PASS.
+
+## Batch 15 — Security-privacy: 4 skills (defensive, info-only)  — COMPLETE
+password-hygiene, privacy-audit, backup-verify, update-check. All **defensive,
+information-only**: no offensive actions, no handling real secrets (rule #3), no
+touching the Jarvis folder (rule #8). Actual WRITES (perform backup, auto-install
+updates) are **deferred** to the confirm-gated system-control skills. Tests —
+`tests.test_skills_security` 1/1 PASS.
+
+## Batch 16 — Money-ops: 3 skills (info/organization only)  — COMPLETE
+expense-report, invoicing, subscription-audit. All **information/organization
+only**, not financial/tax advice; **no money movement** — sending invoices,
+charging, and cancelling subscriptions are **deferred** external WRITE actions
+(Neil's confirmed action). Tests — `tests.test_skills_money` 1/1 PASS.
