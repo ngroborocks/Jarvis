@@ -38,6 +38,8 @@ _SAFE_TOOLS = (
     "screen_click",         # its HANDS — vision-located click (danger targets
                             # confirm-gate inside the tool)
     "note_add", "note_read",  # real notes — kills the "note added" confab
+    "vault_search", "vault_read", "vault_recall",  # tier-three memory, local
+                            # file-only reads (no API escalation — see vault_tools)
     "obs_start_stream", "obs_stop_stream", "obs_scene",
 )
 
@@ -50,6 +52,7 @@ _ARG_NAME = {
     "file_search": "query", "file_open": "path", "file_read": "path",
     "folder_list": "path", "obs_scene": "name", "screen_click": "target",
     "note_add": "text",
+    "vault_search": "query", "vault_read": "name", "vault_recall": "query",
 }
 
 _MAX_CALLS = 3            # per turn — a confused model can't rampage

@@ -28,6 +28,7 @@ from typing import Callable
 
 from agents import budget, config
 from security.paths import assert_safe_workdir, check_command_safety
+from memory import vault
 
 
 @dataclass
@@ -147,7 +148,26 @@ def _run(prompt: str, on_done: Callable[[JobResult], None],
         with _jobs_lock:
             job["status"] = "done" if result.ok else "failed"
             job["summary"] = result.summary
+    _write_back_to_vault(prompt, result)
     on_done(result)
+
+
+def _write_back_to_vault(prompt: str, result: JobResult) -> None:
+    """Land every finished dispatch as a linked note in the vault's outputs/ tier
+    (dispatch_vault_build.md §3). Best-effort and behind the vault module boundary:
+    a vault failure must never break a job that just completed."""
+    try:
+        title = (prompt.strip().splitlines() or ["dispatched job"])[0][:80]
+        status = "succeeded" if result.ok else "failed"
+        body = (
+            f"**Request:** {prompt.strip()}\n\n"
+            f"**Status:** {status} ({result.num_turns} turns, "
+            f"${result.cost_usd:.2f})\n\n"
+            f"## Result\n{result.detail or result.summary}\n"
+        )
+        vault.write_output(title, body, links=["Dispatched Jobs"])
+    except Exception as e:
+        print(f"[dispatch] vault write-back failed (non-fatal): {e}")
 
 
 def dispatch(prompt: str, on_done: Callable[[JobResult], None],
