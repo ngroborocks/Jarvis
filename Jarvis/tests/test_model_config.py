@@ -14,6 +14,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dispatch import model_config as mc
 
+# Determinism: a live .env may export OLLAMA_MODEL (the user's current pick). The
+# config DEFAULT is what we assert here, so resolve the block with that override
+# cleared. (test_single_edit_swap_via_env separately proves the override works.)
+os.environ.pop("OLLAMA_MODEL", None)
+importlib.reload(mc)
+
 
 def test_main_brain_placement_and_quant():
     assert mc.MAIN_BRAIN.cuda_device == 0, "main brain must be on device 0 (5090)"
