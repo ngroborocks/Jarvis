@@ -1,0 +1,87 @@
+"""
+Model-config tests (Task 1) — config RESOLUTION, not a live GPU load (there is
+no 5090/4070 Ti in this sandbox). Confirms the single swappable block resolves
+to a 14B-class 4-bit main brain on device 0 with a VRAM cap leaving headroom,
+support models on device 1, and that swapping the model is one env/edit. Run:
+    python -m tests.test_model_config
+"""
+
+import importlib
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from dispatch import model_config as mc
+
+
+def test_main_brain_placement_and_quant():
+    assert mc.MAIN_BRAIN.cuda_device == 0, "main brain must be on device 0 (5090)"
+    assert "14b" in mc.MAIN_BRAIN.model.lower(), "main brain should be 14B-class"
+    assert mc.MAIN_BRAIN.quantization == "q4_K_M"          # 4-bit
+    assert "q4" in mc.MAIN_BRAIN.model.lower()             # 4-bit build tag
+    print("ok  main brain: 14B-class, 4-bit, device 0")
+
+
+def test_vram_cap_leaves_headroom():
+    m = mc.MAIN_BRAIN
+    assert m.vram_budget_mb > 0 and m.kv_cache_headroom_mb > 0
+    assert m.reserved_user_mb > 0, "must reserve VRAM for the user's other GPU use"
+    total = m.vram_budget_mb + m.kv_cache_headroom_mb + m.reserved_user_mb
+    assert total < 32000, "budget+KV+reserved must stay under the 5090's 32 GB"
+    assert m.ollama_options()["num_ctx"] == m.context_tokens
+    daemon = m.env_for_daemon()
+    assert daemon["CUDA_VISIBLE_DEVICES"] == "0"           # pin to the 5090
+    assert int(daemon["OLLAMA_GPU_OVERHEAD"]) > 0          # reserves headroom
+    print("ok  VRAM cap leaves KV-cache + user-reserved headroom under 32 GB")
+
+
+def test_support_models_on_device_1():
+    for key in ("stt", "tts", "embeddings"):
+        assert mc.SUPPORT[key].cuda_device == 1, f"{key} must be on device 1"
+    assert mc.SUPPORT["stt"].kind == "whisper"
+    assert mc.SUPPORT["tts"].kind == "tts"
+    assert mc.SUPPORT["embeddings"].kind == "ollama-embed"
+    print("ok  STT/TTS/embeddings pinned to device 1 (4070 Ti)")
+
+
+def test_router_stub_off_and_not_trained():
+    assert mc.ROUTER_STUB.enabled is False, "router stub must be OFF by default"
+    assert mc.ROUTER_STUB.cuda_device == 1
+    print("ok  1B router stub available on device 1 but DISABLED (no training)")
+
+
+def test_single_edit_swap_via_env():
+    # Swapping the main model is one change (here via the env the block reads).
+    os.environ["OLLAMA_MODEL"] = "qwen2.5:32b-instruct-q4_K_M"
+    try:
+        importlib.reload(mc)
+        assert mc.MAIN_BRAIN.model == "qwen2.5:32b-instruct-q4_K_M"
+        assert mc.MODEL_ID == mc.MAIN_BRAIN.model          # provenance follows
+    finally:
+        os.environ.pop("OLLAMA_MODEL", None)
+        importlib.reload(mc)
+    assert "14b" in mc.MAIN_BRAIN.model.lower()            # back to default
+    print("ok  main brain swappable in one edit; MODEL_ID tracks it")
+
+
+def test_summary_shape():
+    s = mc.summary()
+    assert s["main_brain"]["cuda_device"] == 0
+    assert set(s["support"]) == {"stt", "tts", "embeddings"}
+    print("ok  summary() exposes the resolved config for checks/logs")
+
+
+_TESTS = [
+    test_main_brain_placement_and_quant,
+    test_vram_cap_leaves_headroom,
+    test_support_models_on_device_1,
+    test_router_stub_off_and_not_trained,
+    test_single_edit_swap_via_env,
+    test_summary_shape,
+]
+
+if __name__ == "__main__":
+    for t in _TESTS:
+        t()
+    print(f"\nALL {len(_TESTS)} MODEL-CONFIG TESTS PASSED")
