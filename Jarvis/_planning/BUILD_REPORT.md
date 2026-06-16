@@ -261,3 +261,44 @@ captures out of the protected vault.**
   (none of these are the info-only medical/legal/finance/health/security set).
 - `Jarvis/handoff.md` still carries the pre-existing, non-mine working-tree edit —
   left untouched again (not staged/committed/reverted).
+
+## Batch 3 — Communication: `email-triage`, `calendar` (Google, read-only)  — COMPLETE
+
+### What was built
+- Refactored `copilot/google_workspace.py` to expose structured
+  `unread_messages()` + `upcoming_events()` (the single Google boundary);
+  `email_summary`/`calendar_today` now build on them (behavior preserved).
+- `tools/gmail.py` — gated `email_triage` (summarize + flag **priority** mail:
+  VIP sender from `EMAIL_VIP`, or urgent subject keyword) + plain `email_brief`.
+- `tools/gcal.py` — gated `calendar_brief` (today's upcoming events).
+- Voice fast-paths' *connected* branches route through the gated registry tools
+  (`allow_gated=True`); the not-connected branches still open a browser tab.
+- Read-only by Phase 7 rule; sending/scheduling left as confirm-gated TODOs.
+
+### Tests — `tests.test_skills_communication` 7/7 PASS (offline; gw mocked):
+triage flags VIP+urgent, nothing-urgent list, empty inbox, gated, not-connected
+degrade, calendar gated+delegates, skill↔tool wiring.
+
+### Deferred (write scope): send email, create/reschedule events.
+
+## Batch 4 — Development: 11 skills (dispatch lane + offline regex)  — COMPLETE
+
+### What was built
+- `tools/devjobs.py`:
+  - `code_dispatch(prompt)` — **gated**, the HYBRID heavy lane; reuses
+    `agents/dispatch.py` (budget cap + rule-#8 workdir guard + vault write-back
+    already enforced there). Backs 8 skills: coding-general, debugging,
+    code-review, testing, devops, api-integration, database, tech-docs. NOT in
+    `_SAFE_TOOLS`; fires only via the explicit "Claude, …" trigger.
+  - `regex_test(spec)` — **local/offline** stdlib-`re` sandbox (`PATTERN ||| TEXT`).
+    Added to `_SAFE_TOOLS` + `_ARG_NAME`. Backs `regex`.
+- `web-scraping` reuses existing `browser_tab` + gated `web_search` (no new tool).
+- `shell` — **DEFERRED** (destructive scope): documented confirm-gated TODO,
+  not built unattended. No backing tool.
+
+### Tests — `tests.test_skills_development` 11/11 PASS (offline; dispatch mocked):
+regex match/no-match/invalid/empty/compile-only/registered, code_dispatch
+gated/empty/delegates/surfaces-refusal/pipeline-error, skill wiring, _SAFE_TOOLS.
+
+### Deferred (destructive scope): `shell` command execution (needs confirm gate
++ sign-off).

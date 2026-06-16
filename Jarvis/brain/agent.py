@@ -43,6 +43,7 @@ _SAFE_TOOLS = (
                             # so they are NOT here — reached via explicit triggers)
     "vault_search", "vault_read", "vault_recall",  # tier-three memory, local
                             # file-only reads (no API escalation — see vault_tools)
+    "regex_test",           # offline regex sandbox (stdlib re; no network/spend)
     "obs_start_stream", "obs_stop_stream", "obs_scene",
 )
 
@@ -57,6 +58,7 @@ _ARG_NAME = {
     "note_add": "text",
     "task_add": "text", "task_done": "spec",
     "vault_search": "query", "vault_read": "name", "vault_recall": "query",
+    "regex_test": "spec",
 }
 
 _MAX_CALLS = 3            # per turn — a confused model can't rampage
