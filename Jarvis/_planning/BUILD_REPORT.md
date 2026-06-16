@@ -339,3 +339,21 @@ round-trip / empty / backend-error, _SAFE_TOOLS gating, skill wiring.
 ### Tests — `tests.test_skills_content` 9/9 PASS (offline; ollama + Whisper mocked):
 translate parse/missing/model-down/empty, transcribe empty/protected/missing/
 happy/empty-result/load-error, wiring + no-recursion.
+
+## Batch 7 — Information (remaining 4): summarize-url + reuse + boundary  — COMPLETE
+
+### What was built
+- `tools/summarize_url.py` — `summarize_url(url)`, **gated**: reuses
+  `researcher._fetch_url`/`_strip_html` + local one-shot model. Backs
+  `summarize-url`. NOT in `_SAFE_TOOLS`.
+- `web-search` reuses the existing gated `web_search`; `monitoring` reuses
+  `web_search`+`summarize_url` for on-demand checks.
+- `stocks-watch` kept **info-only**: tightened `## Boundaries` to finance
+  (no buy/sell/hold, no sizing, no price prediction, no trades).
+
+### Deferred: `monitoring` scheduled/proactive alerts (needs a Supervisor-owned
+timer — not edited, hard rule). On-demand checks work now.
+
+### Tests — `tests.test_skills_info2` 6/6 PASS (offline; fetch+model mocked):
+summarize gated/happy/no-url/fetch-error/empty-page/model-down/empty-summary,
+wiring + finance boundary.

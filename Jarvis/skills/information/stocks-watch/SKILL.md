@@ -1,18 +1,28 @@
 ---
 name: stocks-watch
-description: Price alerts and portfolio glance. Information only, not financial advice.
+description: Glance at prices. Information only, not financial advice.
 ---
 
 # Stocks Watch
 
-Price alerts and portfolio glance. Information only, not financial advice.
+Glance at publicly available prices and explain general market concepts.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## How it's handled
+Quotes/figures come via the **gated** web/AI-search lane on an explicit trigger
+(no automatic polling, no portfolio sync). There is deliberately **no trading or
+money-movement tool** — see Boundaries.
+
+## Failure modes (all spoken)
+- No data / network error from the search lane → an explicit spoken line.
 
 ## TODO
-- Flesh out the `stocks-watch` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Optional read-only quote fetch behind a gated tool, if Neil wants live prices.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Information only — NOT financial advice.** This skill may report prices,
+ranges, and publicly available figures and explain general concepts. It must
+NOT: recommend buying/selling/holding any security, suggest position sizes or
+allocations, predict prices, or tailor guidance to Neil's finances. It does not
+place trades or move money. For any actual investment decision it defers to a
+licensed financial professional, and says so.
