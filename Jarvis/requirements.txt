@@ -64,3 +64,8 @@ pywinauto
 #          show "n/a" — nothing crashes.
 pygame
 psutil
+
+# Phase 8 — Computer Control Loop (vision-guided screen control, optional/lazy):
+# pyautogui : real mouse/keyboard for screen_click / screen_type / screen_scroll
+#             (the vision side uses the Ollama VLM in JARVIS_VISION_MODEL).
+pyautogui

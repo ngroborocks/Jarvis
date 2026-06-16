@@ -22,7 +22,7 @@ journal as normal chat (llm.record_exchange).
 import json
 import re
 
-from brain import llm
+from brain import llm, sanitize
 from tools import registry
 
 # Tools the local model may call. Conservative whitelist: read-only or
@@ -34,6 +34,10 @@ _SAFE_TOOLS = (
     "app_open", "browser_tab", "window_list", "window_minimize",
     "window_restore", "window_maximize", "window_focus", "window_close",
     "file_search", "file_open", "file_read", "folder_list", "screen_capture",
+    "screen_describe",      # the model's EYES — local VLM reads the screen
+    "screen_click",         # its HANDS — vision-located click (danger targets
+                            # confirm-gate inside the tool)
+    "note_add", "note_read",  # real notes — kills the "note added" confab
     "obs_start_stream", "obs_stop_stream", "obs_scene",
 )
 
@@ -44,7 +48,8 @@ _ARG_NAME = {
     "window_maximize": "title", "window_focus": "title",
     "window_close": "title",
     "file_search": "query", "file_open": "path", "file_read": "path",
-    "folder_list": "path", "obs_scene": "name",
+    "folder_list": "path", "obs_scene": "name", "screen_click": "target",
+    "note_add": "text",
 }
 
 _MAX_CALLS = 3            # per turn — a confused model can't rampage
@@ -62,9 +67,17 @@ _AGENT_SYS = (
     llm.PERSONA + " You can also operate the computer with the provided "
     "tools. You ARE installed on the user's PC with REAL access through "
     "those tools: you CAN search, list, open and read his files "
-    "(file_search, folder_list, file_open, file_read), manage windows, and "
-    "open apps and sites — never say you are 'just an AI' or that you "
-    "cannot access the computer. Use a tool ONLY when the user asks you to "
+    "(file_search, folder_list, file_open, file_read), manage windows, "
+    "open apps and sites, LOOK AT HIS SCREEN (screen_describe reads what "
+    "is currently visible), and CLICK on-screen elements (screen_click "
+    "with a description like 'the submit button') — never say you are "
+    "'just an AI', that you are text-based, or that you cannot see the "
+    "screen or access the computer. For multi-step screen work, look "
+    "first, then click one thing at a time. For videos or site content "
+    "use browser_tab with the site name plus search words (url='youtube "
+    "lofi beats' opens those results) — NEVER invent a full URL or video "
+    "link. Use a "
+    "tool ONLY when the user asks you to "
     "DO something (open, close, minimize, restore, focus, find, search, "
     "show). When they are chatting, thanking you, acknowledging, or asking "
     "a question, reply normally and call NO tool. HARD HONESTY RULE: the "
@@ -73,15 +86,21 @@ _AGENT_SYS = (
     "claim you opened, added, removed, searched, or changed anything. If "
     "you lack a tool for a request, say you can't do that yet. Never invent "
     "tool names, never mention tools by name — just speak outcomes. After "
-    "acting, confirm briefly."
+    "acting, confirm briefly. If asked about current real-world facts "
+    "(weather, news, prices, scores) you cannot verify, say you can't check "
+    "that right now — never invent current numbers."
 )
 
 # Alignment-reflex refusals ("as an AI I can't access your files") — wrong
 # here: the tools ARE real access. One forceful retry usually snaps it out.
+# NOTE the optional adverb: "I cannot DIRECTLY see your screen" slipped past
+# this regex on 2026-06-12 and got spoken — keep the (?:\w+ly )? in place.
 _REFUSAL_RE = re.compile(
-    r"(as an ai|i (cannot|can't|am unable to) (access|open|browse|see|reach)|"
+    r"(as an ai|i (cannot|can't|am unable to) (?:\w+ly )?"
+    r"(access|open|browse|see|view|read|reach|interact|navigate|click)|"
     r"i (don't|do not) have (direct |the )?(access|ability)|"
-    r"no access to your (files|computer))", re.I)
+    r"no access to your (files|computer|screen)|"
+    r"based on the text you (provide|give)|i('| a)?m a text-based)", re.I)
 
 # Acknowledgements / fillers never reach the tool loop at all (a small model
 # sometimes fires a pointless tool on "thanks" — deterministic guard).
@@ -94,6 +113,35 @@ def _is_smalltalk(text: str) -> bool:
     t = text.strip().lower().rstrip(".!? ")
     return any(t == s or t.startswith(s + " ") and len(t) < len(s) + 20
                for s in _SMALLTALK)
+
+
+# Live-data guard (Neil priority 2, 2026-06-11): questions about CURRENT facts
+# (weather, news, prices, scores) must never be answered from model memory —
+# the 8B happily fabricated today's temperature when both search providers
+# were down. If no web-grounded provider is available, Jarvis says it can't
+# check rather than guessing. Topic list is deliberately focused (extend as
+# new fabrication cases appear); the LIVE-DATA HONESTY line in _AGENT_SYS is
+# the soft second net for phrasings this regex misses.
+_LIVE_TOPICS = re.compile(
+    r"\b(weather|temperature|temp|forecast|rain(ing)?|snow(ing)?|humidity|"
+    r"news|headlines?|stock(s| price)?|share price|crypto|bitcoin|"
+    r"price of|exchange rate|scores?|game (last night|tonight|today)|"
+    r"traffic)\b", re.I)
+_QUESTION_OPENERS = (
+    "what", "whats", "what's", "how", "hows", "how's", "is", "are", "will",
+    "can", "could", "would", "tell", "check", "any", "give", "who", "whos",
+    "who's", "when", "do", "does", "did", "show", "get")
+_WAKE_PREFIX = re.compile(r"^(hey|ok|okay|hi|yo|haze)?[,\s]*jarvis[,!.]?\s*", re.I)
+
+
+def _is_live_data_question(text: str) -> bool:
+    t = _WAKE_PREFIX.sub("", text.strip().lower())
+    if not _LIVE_TOPICS.search(t):
+        return False
+    if t.rstrip().endswith("?"):
+        return True
+    words = re.sub(r"[^a-z' ]", " ", t).split()
+    return bool(words) and words[0] in _QUESTION_OPENERS
 
 
 def _schemas(search_ok: bool) -> list[dict]:
@@ -136,18 +184,25 @@ def _schemas(search_ok: bool) -> list[dict]:
 
 def _sanitize_url(url: str, user_text: str) -> str:
     """Anti-rickroll: the model may only open a URL whose domain the USER
-    actually mentioned (or a known site). A hallucinated link — famously
-    youtube.com/dQw4w9WgXcQ for 'open a new page' — becomes a blank tab."""
+    actually mentioned. A hallucinated link — famously youtube.com/dQw4w9WgXcQ
+    for 'open a new page' — is dropped (and the caller now REFUSES instead of
+    opening a blank tab). Plain SEARCH TERMS ('youtube lofi beats') are NOT
+    URLs and can't rickroll — they open a search-results tab, the same thing
+    the keyword lane does, so they pass as long as they share a word with the
+    user's request (2026-06-12: blocking them caused the about:blank plague)."""
     u = (url or "").strip()
     if not u or u == "about:blank":
         return ""
     t = user_text.lower()
+    if "://" not in u and "." not in u:
+        words = [w for w in re.findall(r"[a-z0-9']+", u.lower()) if len(w) > 2]
+        if not words or any(w in t for w in words):
+            return u
+        print(f"[agent] dropped search terms {u!r} (nothing from user text)")
+        return ""
     host = re.sub(r"^https?://(www\.)?", "", u.lower()).split("/")[0]
     base = host.split(".")[0]
     if base and (base in t or host in t):
-        return u
-    # bare site names ("youtube") are fine if the user said them
-    if "://" not in u and "." not in u and u.lower() in t:
         return u
     print(f"[agent] dropped un-requested url {u!r} (not in user text)")
     return ""
@@ -157,7 +212,18 @@ def _execute(name: str, args: dict, search_ok: bool = False,
              user_text: str = "") -> str:
     """Run one requested tool through the registry (gates intact)."""
     if name == "browser_tab" and isinstance(args, dict):
-        args = {"url": _sanitize_url(str(args.get("url") or ""), user_text)}
+        raw_url = str(args.get("url") or "")
+        cleaned = _sanitize_url(raw_url, user_text)
+        if raw_url.strip() and not cleaned:
+            # The model invented a link the user never asked for. Opening a
+            # blank tab here was the "about:blank plague" — refuse instead.
+            return ("(blocked: that link wasn't something the user asked "
+                    "for — ask which site instead of opening anything)")
+        if not cleaned and "tab" not in user_text.lower():
+            # No URL at all and the user didn't ask for a blank tab — make
+            # the model ask rather than litter the browser.
+            return "(no site given — ask the user which site or video)"
+        args = {"url": cleaned}
     # Gated search tools: executable ONLY on a search-intent turn (rule #6).
     if name in _SEARCH_TOOLS:
         if not search_ok:
@@ -257,14 +323,16 @@ def _ask_claude(question: str) -> str | None:
         return None
 
 
-def _smart_answer(text: str) -> str | None:
+def _smart_answer(text: str, web_only: bool = False) -> str | None:
     """Escalation chain for complex questions (Neil's order):
     Grok -> Gemini -> Claude CLI (subscription) -> None (caller goes local).
-    NOTE: each step sends the utterance to that cloud provider."""
+    NOTE: each step sends the utterance to that cloud provider.
+    web_only=True (live-data turns) skips Claude — a one-shot CLI call has no
+    web access and would guess at current facts just like the local model."""
     for provider in ("grok", "gemini"):
         try:
             from tools import ai_search
-            if not ai_search.has_key(provider):
+            if not ai_search.available(provider):    # no key OR in dead cooldown
                 continue
             reply = registry.run("ai_search", text, provider=provider,
                                  allow_gated=True)
@@ -272,6 +340,8 @@ def _smart_answer(text: str) -> str | None:
             return reply
         except Exception as e:
             print(f"[agent] smart lane {provider} unavailable: {e}")
+    if web_only:
+        return None
     reply = _ask_claude(text)
     if reply:
         print("[agent] smart lane: claude (subscription) answered")
@@ -285,6 +355,18 @@ def respond(user_text: str) -> str:
 
     if _is_smalltalk(user_text):
         return llm.think(user_text)               # pure chat lane, no tools
+
+    if _is_live_data_question(user_text):
+        # Current-facts question: web search or honest refusal — NEVER let a
+        # model (local or Claude one-shot, neither has live access) guess.
+        reply = _smart_answer(user_text, web_only=True)
+        if reply is None:
+            print("[agent] live-data guard: no working search provider — "
+                  "refusing honestly instead of guessing")
+            reply = ("I can't check that right now, sir — my live search "
+                     "providers are down.")
+        llm.record_exchange(user_text, reply)
+        return reply
 
     if _wants_smart_lane(user_text):
         reply = _smart_answer(user_text)
@@ -308,17 +390,33 @@ def respond(user_text: str) -> str:
 
         if not calls:
             reply = (msg.get("content") or "").strip() or "Sir?"
+            nudge = None
             if _REFUSAL_RE.search(reply):
-                # It denied having computer access — false. Retry once with a
-                # direct reminder; take whatever the retry produces.
+                # It denied having computer access — false.
                 print("[agent] refusal reflex detected — retrying with nudge")
+                nudge = ("You DO have real access via your tools "
+                         "(file_search, folder_list, file_open, "
+                         "file_read, app_open...), you CAN see the screen "
+                         "with screen_describe, and you CAN click things "
+                         "with screen_click. Do the request now using "
+                         "them, or say plainly which specific part you "
+                         "lack a tool for.")
+            elif sanitize.looks_meta(reply):
+                # It NARRATED a tool call ("a suitable response could be:
+                # {...}") instead of MAKING one — the action never happened.
+                # Retry once demanding a real call; the TTS sanitizer stays
+                # as the last net if the retry leaks again.
+                print("[agent] meta-talk/tool-narration detected — "
+                      "retrying with nudge")
+                nudge = ("You DESCRIBED a tool call instead of CALLING one — "
+                         "so nothing actually happened. If the request needs "
+                         "an action, CALL the right tool now through function "
+                         "calling. Otherwise reply in plain spoken English "
+                         "with no tool syntax, no JSON, no meta commentary.")
+            if nudge:
+                # Retry once with the corrective nudge; take what it produces.
                 msgs.append({"role": "assistant", "content": reply})
-                msgs.append({"role": "user", "content":
-                             "You DO have real access via your tools "
-                             "(file_search, folder_list, file_open, "
-                             "file_read, app_open...). Do the request now "
-                             "using them, or say plainly you lack a tool "
-                             "for it."})
+                msgs.append({"role": "user", "content": nudge})
                 resp = ollama.chat(model=llm.MODEL, messages=msgs,
                                    tools=_schemas(search_ok))
                 msg = resp["message"]
@@ -334,6 +432,7 @@ def respond(user_text: str) -> str:
         msgs.append({"role": "assistant",
                      "content": msg.get("content") or "",
                      "tool_calls": calls[:_MAX_CALLS]})
+        from tools import confirm
         for call in calls[:_MAX_CALLS]:
             fn = call.get("function") or {}
             name = (fn.get("name") or "").strip()
@@ -343,6 +442,7 @@ def respond(user_text: str) -> str:
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {}
+            was_pending = confirm.pending()
             result = _execute(name, args, search_ok=search_ok,
                               user_text=user_text)
             print(f"[agent] {name}({args}) -> {result[:70]}")
@@ -351,13 +451,24 @@ def respond(user_text: str) -> str:
                 state_bus.event(f"agent: {name} {str(args)[:24]}")
             except Exception:
                 pass
+            if confirm.pending() and not was_pending:
+                # _execute just STAGED a risky action (window_close): result
+                # IS the confirm question and must reach Neil VERBATIM — the
+                # wrap-up model once paraphrased it into a false "the window
+                # has been closed". Skip the wrap-up and any remaining calls;
+                # nothing else may act while the confirmation hangs.
+                llm.record_exchange(user_text, result)
+                return result
             actions.append(result)
             msgs.append({"role": "tool", "content": result})
 
         final = ollama.chat(model=llm.MODEL, messages=msgs)
         llm._publish_stats(final)
         reply = (final["message"].get("content") or "").strip()
-        if not reply:                              # model went quiet — use results
+        if not reply or sanitize.looks_meta(reply):
+            # Model went quiet OR its wrap-up is tool-syntax/meta debris
+            # (it once spoke 'file_open(path="https://...")'). The tools DID
+            # run — speak their actual results instead of the debris.
             reply = " ".join(a for a in actions if a) or "Done, sir."
         llm.record_exchange(user_text, reply)
         return reply

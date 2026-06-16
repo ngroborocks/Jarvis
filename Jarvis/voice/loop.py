@@ -226,6 +226,56 @@ _SCREEN_CAPTURE_PREFIXES = ("take a screenshot", "screenshot", "capture my scree
 _SCREEN_DESCRIBE_PREFIXES = ("what's on my screen", "what is on my screen",
                               "describe my screen", "look at my screen")
 
+# Wake-phrase stripper: STT text often still carries "Hey Jarvis," — every
+# startswith-based trigger must match WITHOUT it (route_text in the turn loop).
+_WAKE_RE = re.compile(r"^(?:hey |ok |okay |hi |yo )?jarvis[,!.]?\s+", re.I)
+
+# Voice notes (2026-06-12): "add a note saying buy milk" — was the agent's
+# favourite confabulation; now a real tool (tools/notes.py).
+_NOTE_ADD_RE = re.compile(
+    r"^(?:please\s+)?(?:add|make|take|write down|note down|jot down)\s*"
+    r"(?:a\s+)?note[s]?\s*(?:saying|that|to|about|:)?\s*(?P<t>.+)$", re.I)
+_NOTE_READ_TRIGGERS = ("read my notes", "read me my notes", "what are my notes",
+                       "read back my notes", "my recent notes")
+
+
+def _note_intent(text: str) -> tuple[str, str] | None:
+    """('note_add', text) | ('note_read', '') | None."""
+    t = text.strip().rstrip(".!?")
+    if any(x in t.lower() for x in _NOTE_READ_TRIGGERS):
+        return ("note_read", "")
+    m = _NOTE_ADD_RE.match(t)
+    if m:
+        return ("note_add", m.group("t").strip())
+    return None
+
+# Screen control (Computer Control Loop, 2026-06-12): click/press/scroll by
+# voice. "press X" is a KEY when X is a known key name, otherwise a click
+# ("press the submit button" clicks; "press enter" presses).
+_SC_WAKE_RE = _WAKE_RE
+_SC_CLICK_RE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?"
+    r"(?:click|tap|press|hit)\s+(?:on\s+)?(?:the\s+)?(?P<t>.+)$", re.I)
+_SC_KEYS = ("enter", "return", "tab", "escape", "esc", "space", "spacebar",
+            "up", "down", "left", "right", "page up", "page down", "home",
+            "end", "backspace", "delete")
+
+
+def _screen_control_intent(text: str) -> tuple[str, str] | None:
+    """('screen_click'|'screen_press'|'screen_scroll', arg) or None."""
+    t = _SC_WAKE_RE.sub("", text.strip()).rstrip(".!? ")
+    low = t.lower()
+    if low.startswith("scroll"):
+        d = "up" if "up" in low else "down"
+        return ("screen_scroll", d)
+    m = _SC_CLICK_RE.match(t)
+    if m:
+        target = m.group("t").strip().rstrip(".!? ")
+        if target.lower() in _SC_KEYS:
+            return ("screen_press", target.lower())
+        return ("screen_click", target)
+    return None
+
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
 # wake word. Bumped from 5s — gives more time to start a follow-up.
 FOLLOW_UP_TIMEOUT = 10.0
@@ -518,7 +568,12 @@ def _start_barge_watch():
 
 
 def _say(speak, recorder, text: str) -> None:
-    """Speak with the mic muted (rule #5), serialized against other speech."""
+    """Speak with the mic muted (rule #5), serialized against other speech.
+    Every spoken reply passes through here, so this is also where the output
+    filter lives: meta-talk/tool-JSON is stripped before TTS (and before the
+    HUD shows the text)."""
+    from brain import sanitize
+    text = sanitize.clean_for_speech(text)
     with _speak_lock:
         state_bus.publish(state_bus.SPEAKING, jarvis_text=text)
         recorder.set_microphone(False)
@@ -635,19 +690,30 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         state_bus.publish(state_bus.LISTENING)
                         user_text = listen_for_followup(recorder, FOLLOW_UP_TIMEOUT)
                         continue
-                t_low = user_text.strip().lower()
+                # ROOT-CAUSE FIX (2026-06-12): when the STT text still carries
+                # the wake phrase ("Hey Jarvis, do this, ..."), every
+                # startswith-based trigger below silently missed and the turn
+                # fell to the agent — the planner lane NEVER fired by voice.
+                # All routing matches on route_text (wake phrase stripped);
+                # journaling/memory keep the original user_text.
+                route_text = _WAKE_RE.sub("", user_text.strip())
+                t_low = route_text.strip().lower()
                 brain_lane = None          # set when the LLM/agent answers
-                ai_req = _ai_provider_request(user_text)
-                search_query = _websearch_query(user_text)
-                file_req = _file_op(user_text)
-                handoff_project = _handoff_project(user_text)
+                ai_req = _ai_provider_request(route_text)
+                search_query = _websearch_query(route_text)
+                file_req = _file_op(route_text)
+                handoff_project = _handoff_project(route_text)
                 is_inbox = any(t in t_low for t in _INBOX_TRIGGERS)
                 is_index_refresh = any(t in t_low for t in _INDEX_REFRESH_TRIGGERS)
                 is_screen_capture = any(t_low.startswith(t) for t in _SCREEN_CAPTURE_PREFIXES)
-                is_screen_describe = any(t_low.startswith(t) for t in _SCREEN_DESCRIBE_PREFIXES)
-                datetime_reply = _datetime_reply(user_text)
-                learn_topic = _strip_prefix(user_text, _LEARN_PREFIXES)
-                know_topic = _strip_prefix(user_text, _KNOW_PREFIXES)
+                # describe triggers match ANYWHERE: "can you look at my screen"
+                # must hit this lane, not fall to the agent (2026-06-12).
+                is_screen_describe = any(t in t_low for t in _SCREEN_DESCRIBE_PREFIXES)
+                screen_ctl = _screen_control_intent(route_text)
+                note_req = _note_intent(route_text)
+                datetime_reply = _datetime_reply(route_text)
+                learn_topic = _strip_prefix(route_text, _LEARN_PREFIXES)
+                know_topic = _strip_prefix(route_text, _KNOW_PREFIXES)
                 is_learn_progress = any(t in t_low for t in _LEARN_PROGRESS_TRIGGERS)
                 is_learn_resume = any(t in t_low for t in _LEARN_RESUME_TRIGGERS)
                 is_learn_pause = any(t in t_low for t in _LEARN_PAUSE_TRIGGERS)
@@ -659,25 +725,26 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_email_send = any(t in t_low for t in _EMAIL_SEND_TRIGGERS)
                 if is_calendar or is_email or is_email_send:
                     file_req = None       # service words are never file ops
-                type_req = _TYPE_RE.match(user_text.strip().rstrip(".!?"))
-                task_text = _strip_prefix(user_text, _TASK_PREFIXES)
+                type_req = _TYPE_RE.match(route_text.strip().rstrip(".!?"))
+                task_text = _strip_prefix(route_text, _TASK_PREFIXES)
                 # MONEY GUARD: status questions must never become paid tasks
                 # ("task status" / "task board" stripped to "status"/"board").
                 if task_text is not None and (
                         any(t in t_low for t in _JOBSTATUS_TRIGGERS)
                         or task_text in ("", "status", "board", "list")):
                     task_text = None
-                planner_goal = _planner_goal(user_text)
+                planner_goal = _planner_goal(route_text)
                 is_tab_close = any(t_low.startswith(t) or t == t_low
                                    for t in _TAB_CLOSE_TRIGGERS)
                 is_browser_close = any(t in t_low
                                        for t in _BROWSER_CLOSE_TRIGGERS)
-                desktop_req = _desktop_intent(user_text)
-                is_special = (_is_dispatch(user_text) or _is_reload(user_text)
+                desktop_req = _desktop_intent(route_text)
+                is_special = (_is_dispatch(route_text) or _is_reload(route_text)
                               or ai_req is not None or search_query is not None
                               or file_req is not None or handoff_project is not None
                               or is_inbox or is_index_refresh
                               or is_screen_capture or is_screen_describe
+                              or screen_ctl is not None or note_req is not None
                               or datetime_reply is not None
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
@@ -774,11 +841,11 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     from learning import researcher
                     state_bus.event(f"learning: {learn_topic[:30]}")
                     reply = researcher.start(learn_topic)
-                elif _is_dispatch(user_text):
+                elif _is_dispatch(route_text):
                     state_bus.event("dispatch: Claude job")
                     state_bus.publish(objective={"label": "DISPATCH ACTIVE", "pct": 50})
-                    reply = agent_dispatch.dispatch(_dispatch_prompt(user_text), on_done)
-                elif _is_reload(user_text):
+                    reply = agent_dispatch.dispatch(_dispatch_prompt(route_text), on_done)
+                elif _is_reload(route_text):
                     reply = llm.reload_journal()
                 elif ai_req is not None:
                     reply = _do_ai_search(*ai_req)
@@ -811,6 +878,20 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     reply = registry.run("screen_describe")
                 elif is_screen_capture:
                     reply = registry.run("screen_capture")
+                elif screen_ctl is not None:
+                    sc_tool, sc_arg = screen_ctl
+                    state_bus.event(f"screen: {sc_tool} {sc_arg[:24]}")
+                    try:
+                        reply = registry.run(sc_tool, sc_arg)
+                    except registry.ToolError as e:
+                        reply = f"I couldn't do that on screen, sir. ({e})"
+                elif note_req is not None:
+                    n_tool, n_arg = note_req
+                    try:
+                        reply = (registry.run(n_tool, n_arg) if n_arg
+                                 else registry.run(n_tool))
+                    except registry.ToolError as e:
+                        reply = f"I couldn't manage that note, sir. ({e})"
                 elif routine_reply is not None:
                     reply = routine_reply
                 else:
@@ -850,7 +931,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # utterance becomes a taught routine for the original phrase.
             global _pending_learn
             if _pending_learn:
-                lesson = _desktop_intent(user_text)
+                lesson = _desktop_intent(_WAKE_RE.sub("", user_text.strip()))
                 if lesson is not None:
                     from routines import store as routine_store
                     from brain.agent import _ARG_NAME as _an
@@ -881,8 +962,11 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 lane = brain_lane or (
                     "time" if datetime_reply is not None else
                     "task" if task_text is not None else
+                    "screen" if (screen_ctl is not None or is_screen_capture
+                                 or is_screen_describe) else
+                    "notes" if note_req is not None else
                     "desktop" if desktop_req is not None else
-                    "dispatch" if _is_dispatch(user_text) else
+                    "dispatch" if _is_dispatch(_WAKE_RE.sub("", user_text.strip())) else
                     "search" if (search_query is not None or ai_req is not None) else
                     "files" if file_req is not None else
                     "email" if (is_email or is_email_send) else

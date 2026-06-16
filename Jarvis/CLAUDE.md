@@ -3,6 +3,10 @@
 Persistent build instructions for Claude Code. Read this fully at the start of every session.
 This is a **phased** build: do only the phase I name, then stop for me to test on hardware.
 
+**Addressing Neil:** every Claude Code message that addresses Neil starts with
+"Mr.bird". (This is for Claude Code chat replies only — the Jarvis VOICE
+persona still addresses him exclusively as "sir"; see Decisions.)
+
 ---
 
 ## What we're building
@@ -25,6 +29,10 @@ can drive apps that have no API, learn routines, and be killed instantly.
 - **Brain routing:** the local model is NOT the only decision-maker. A router
   classifies each utterance and sends simple turns to the fast local lane and
   complex/ambiguous/multi-tool turns to Claude. See the **Brain Routing** section.
+- **Computer control:** macro-free perceive→reason→act loop — see the
+  **Computer Control Loop** section. UI Automation (pywinauto/UIAutomation)
+  first, vision + pyautogui fallback; Claude computer-use is the default screen
+  reasoner, with a local VLM selectable in `.env` and a force-local switch.
 - **Persona:** concise, dry, helpful — "Jarvis." Addresses Neil ONLY as "sir" — never by name and never in the third person (the speaker IS Neil; an earlier "occasionally 'Neil' for emphasis" instruction made the 8B model talk about Neil like a separate person). No markdown/lists/emojis in spoken replies.
 - **OS:** Windows (kill switches via AutoHotkey v2).
 - **Language:** Python 3.11+.
@@ -88,6 +96,81 @@ classifies each user utterance and sends it to the right brain:
 - **Optional middle lane:** allow a larger LOCAL reasoning model (e.g. a 14B–32B
   model via Ollama) for users who want more local intelligence without going to
   the cloud — selectable in `.env`.
+
+## Autonomous Task Execution
+
+The WHAT layer. For compound goals, the step-planner (`brain/planner.py`) turns
+a spoken goal into a JSON step list executed through the gated registry; heavy
+jobs go to the autonomous task board (`agents/taskboard.py` — Claude manager
+with sub-agents, HUD progress, budget watcher). Both decide WHAT to do. HOW each
+on-screen step is physically performed is defined by the **Computer Control
+Loop** (next section) — that loop is the executor for autonomous tasks. Known
+routines short-circuit it for speed.
+
+## Computer Control Loop (perceive → reason → act)
+
+Jarvis controls THIS computer only — all input/screen actions are local and
+never leave the machine. It executes tasks through a repeating loop rather than
+fixed macros:
+
+1. **HEAR** — natural-language request from Neil.
+2. **REASON** — the smart lane (Claude) interprets intent and plans the next
+   concrete action given the current screen + available tools.
+3. **PERCEIVE** — capture a screenshot (`screen_capture`, already a tool) and
+   analyze it: what app is focused, what UI elements/text are visible, where
+   they are.
+4. **ACT** — perform ONE action: move/click the mouse, type text, keypress,
+   scroll, launch/focus an app.
+5. **VERIFY** — screenshot again; confirm the action had the intended effect by
+   comparing before/after.
+6. **LOOP** — repeat 3-5 until the task completes, or pause and ask Neil if
+   stuck, ambiguous, or about to do something irreversible.
+
+Two control layers (try precise first, fall back to general):
+
+- **LAYER 1 — UI Automation (preferred):** read the Windows UI element tree via
+  pywinauto / UIAutomation and interact with controls directly (click button by
+  name, set field text). Fast, reliable, exact. Used whenever the target app
+  exposes its UI.
+- **LAYER 2 — Vision fallback (universal):** when an app has no accessible UI,
+  screenshot + a vision model locates elements by pixel coordinates, then
+  pyautogui moves the real cursor and clicks/types. Works on ANY app because it
+  "sees" the screen like a human. This is the general macro-free path.
+
+Vision/reasoning model for the loop:
+
+- **Default smart lane:** Claude computer-use (cloud) for screen understanding +
+  action planning — the most reliable at "find the element and decide the
+  click."
+- **Local option:** a local vision model (e.g. a small VLM via Ollama)
+  selectable in `.env` for fully-local operation, with a documented
+  accuracy/speed tradeoff (weaker at precise UI grounding).
+- The force-local switch disables cloud screen-reasoning; in that mode the loop
+  uses Layer 1 (UI Automation) plus the local VLM only.
+
+Safety (hard rules for computer control):
+
+- **Confirm gate** before any irreversible/destructive/external action (delete,
+  send, post, pay, overwrite, purchase). Read/navigate/open are autonomous.
+- **Self-modification rule absolute:** the loop must refuse to act on any window
+  or file inside the Jarvis project folder.
+- **STOP kill switch (F5)** must instantly halt the loop mid-task, including
+  aborting any in-progress mouse/keyboard action.
+- **Telemetry:** every action (what it clicked/typed and why) is written to the
+  telemetry feed so Neil sees exactly what it did on screen.
+- **Rate-limit/guard:** a max-actions-per-task ceiling so a confused loop can't
+  spam clicks; on hitting it, Jarvis stops and asks.
+- **Window-targeted injection:** input injection targets specific windows where
+  possible (Phase 4 background injection) so it doesn't fight Neil's physical
+  mouse; full-cursor control only when necessary.
+
+New dependencies (add to requirements + `.env.example`, all degrade gracefully
+if absent): `pyautogui` (mouse/keyboard), `pywinauto` or `uiautomation` (UI
+tree), plus the existing `screen_capture` tool.
+
+**Integration:** this loop IS the executor for **Autonomous Task Execution**
+(section above) — the planner decides WHAT, this loop does the HOW on screen.
+Known routines still short-circuit it for speed.
 
 ## HARD RULES (do not violate)
 
@@ -313,7 +396,12 @@ classifies each user utterance and sends it to the right brain:
     remote machine ("on my laptop, open steam"). Auth via a shared secret in
     .env; rule #8 applies per-machine; every remote WRITE action confirm-gated.
   - Already landed under this banner: autonomous task board w/ sub-agents +
-    budget watcher; ask-and-learn (unknown request -> Jarvis asks, remembers
+    budget watcher (on-screen executor: see **Computer Control Loop**);
+    Computer Control Loop Layer-2 primitives (2026-06-12: local VLM eyes —
+    screen_describe via qwen2.5vl — and vision-guided hands — screen_click/
+    type/press/scroll in tools/screen_control.py, multi-monitor aware,
+    danger-targets confirm-gated, live-verified clicking+typing into
+    Notepad); ask-and-learn (unknown request -> Jarvis asks, remembers
     the answer as a routine); act-like-me browser control (tab close, etc.);
     live IP geolocation; Gmail/Calendar browser fallback.
   - Backlog: resolve the Gemini AQ. key properly; xAI Agent Tools API for live

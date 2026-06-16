@@ -18,6 +18,7 @@ on hardware; model names are configurable in tools/config.py.]
 """
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -25,6 +26,19 @@ from tools import config, registry
 
 _SYS = ("You are a concise voice-assistant search tool. Answer the user's query "
         "factually in at most three spoken sentences. No markdown, no lists.")
+
+# Session health: a provider that just failed (no credits, 403, network) is
+# marked dead for a cooldown so every later turn fails FAST instead of paying
+# a ~25s HTTP timeout, and so brain/agent.py's live-data guard can know that
+# no working live source exists (it must then say "I can't check that" rather
+# than let the local model fabricate current data — Neil priority 2).
+_DEAD_FOR_S = 600.0
+_dead_until: dict[str, float] = {}
+
+
+def _mark_dead(provider: str) -> None:
+    _dead_until[provider] = time.time() + _DEAD_FOR_S
+    print(f"[ai_search] {provider} marked unavailable for {_DEAD_FOR_S:.0f}s")
 
 
 class NoProviderKey(registry.ToolError):
@@ -79,6 +93,7 @@ def _gemini(query: str) -> str:
         parts = data["candidates"][0]["content"]["parts"]
         return " ".join(p.get("text", "") for p in parts).strip()[:600]
     except Exception as e:
+        _mark_dead("gemini")
         raise registry.ToolError(_gemini_error(e)) from e
 
 
@@ -103,6 +118,7 @@ def _grok(query: str) -> str:
     except urllib.error.HTTPError as e:
         # Surface xAI's actual error body — a bare "410 Gone" hid the real
         # cause once (a credit-less team). The body names it plainly.
+        _mark_dead("grok")
         try:
             body = e.read().decode("utf-8", errors="ignore")[:200]
         except Exception:
@@ -113,6 +129,7 @@ def _grok(query: str) -> str:
                 "Grok Pro) — console.x.ai.") from e
         raise registry.ToolError(f"Grok search failed: HTTP {e.code} {body}") from e
     except Exception as e:
+        _mark_dead("grok")
         raise registry.ToolError(f"Grok search failed: {e}") from e
 
 
@@ -129,10 +146,28 @@ def has_key(provider: str | None = None) -> bool:
     return False
 
 
+def available(provider: str | None = None) -> bool:
+    """True if the provider has a key AND hasn't recently failed (cooldown)."""
+    p = (provider or config.AI_SEARCH_PROVIDER)
+    if not has_key(p):
+        return False
+    return time.time() >= _dead_until.get(p, 0.0)
+
+
+def live_search_available() -> bool:
+    """True if ANY web-grounded provider can plausibly answer right now.
+    The live-data guard in brain/agent.py uses this: when False, Jarvis must
+    say it can't check live info instead of guessing."""
+    return any(available(p) for p in _PROVIDERS)
+
+
 def _ai_search(query: str, provider: str | None = None) -> str:
     if not query or not query.strip():
         raise registry.ToolError("ai_search: empty query")
     p = (provider or config.AI_SEARCH_PROVIDER)
+    if p in ("", "none", "off", "disabled"):
+        raise registry.ToolError(
+            "AI search is switched off (AI_SEARCH_PROVIDER=none).")
     fn = _PROVIDERS.get(p)
     if fn is None:
         raise registry.ToolError(f"unknown AI search provider: {p!r}")

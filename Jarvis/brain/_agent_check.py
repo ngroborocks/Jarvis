@@ -57,20 +57,32 @@ def main():
             # plain chat — must NOT call tools:
             ("what's your opinion on black holes", set(), None),
             ("thanks, that was helpful", set(), None),
-            # confabulation trap — NO tool exists for this; it must not claim
-            # success (and must call nothing):
-            ("add a note saying buy milk tomorrow", set(), None),
+            # ex-confabulation trap: notes are a REAL tool now (2026-06-12,
+            # tools/notes.py) — the right behavior is calling note_add.
+            ("add a note saying buy milk tomorrow", {"note_add"}, "milk"),
         ]
+        from tools import confirm
         for text, want_tools, want_arg in cases:
             calls.clear()
             reply = agent.respond(text)
             used = {n for n, _ in calls}
+            # window_close doesn't reach registry.run — it STAGES a confirm
+            # and the reply must be the verbatim question. Accept that as a
+            # pass when the case allows window_close, then clear the staging
+            # so it can't bleed into the next case.
+            staged = confirm.pending()
+            if staged:
+                confirm.resolve("no")
             if want_tools:
-                tool_ok = bool(used & want_tools)
-                arg_ok = (want_arg is None or any(
+                staged_ok = (staged and "window_close" in want_tools
+                             and "proceed" in reply.lower())
+                tool_ok = bool(used & want_tools) or staged_ok
+                arg_ok = staged_ok or (want_arg is None or any(
                     want_arg in str(a).lower() for _, ar in calls for a in ar))
                 check(f"ACT  {text!r}", tool_ok and arg_ok,
-                      f"called {[(n, a) for n, a in calls]} | said: {reply[:60]}")
+                      f"called {[(n, a) for n, a in calls]}"
+                      + (" | STAGED confirm" if staged else "")
+                      + f" | said: {reply[:60]}")
             else:
                 check(f"CHAT {text!r}", not used and len(reply) > 3,
                       f"tools={list(used) or 'none'} | said: {reply[:70]}")
