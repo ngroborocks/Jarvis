@@ -321,3 +321,21 @@ gated/empty/delegates/surfaces-refusal/pipeline-error, skill wiring, _SAFE_TOOLS
 ### Tests — `tests.test_skills_system` 10/10 PASS (offline; deps mocked):
 sysinfo missing-dep / no-smi / query-error / happy, clipboard missing /
 round-trip / empty / backend-error, _SAFE_TOOLS gating, skill wiring.
+
+## Batch 6 — Content-creative: 8 skills (translate + transcribe + smart lane) — COMPLETE
+
+### What was built
+- `tools/translate.py` — `translate(spec)` ('TEXT to LANGUAGE'), local Ollama
+  one-shot (reuses `researcher._llm` pattern; no memory, no network, no spend).
+  Backs `translation`. NOT in `_SAFE_TOOLS` (no model self-recursion).
+- `tools/transcribe.py` — `transcribe_file(path)`, faster-whisper (reuses
+  `JARVIS_STT_MODEL`; CPU/int8 default), read-only, rule-#8 guarded. Backs
+  `transcription`. NOT in `_SAFE_TOOLS` (explicit action).
+- **Smart-lane skills (no backing tool, by design):** brainstorm, writing,
+  editing, naming, image-prompt, video-prep — the capability is the brain/Claude
+  lane; bodies fleshed, stub markers removed. (video-prep notes OBS reuse;
+  image-prompt produces prompts only — no image backend wired.)
+
+### Tests — `tests.test_skills_content` 9/9 PASS (offline; ollama + Whisper mocked):
+translate parse/missing/model-down/empty, transcribe empty/protected/missing/
+happy/empty-result/load-error, wiring + no-recursion.
