@@ -1,14 +1,18 @@
 ---
 name: self-diagnostics
-description: Health-check the assistant's own modules.
+description: Health check: system, GPU, tools, local model.
+tools: self_check
 ---
 
 # Self Diagnostics
 
-Health-check the assistant's own modules.
+A health roll-up via `self_check` (`tools/meta.py`), REUSING `tools/sysinfo`
+(CPU/GPU), the tool-registry count, and a local-model reachability probe
+(`ollama.list()`). Read-only, in `_SAFE_TOOLS`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Failure modes (all spoken)
+- Local model unreachable → an explicit "I can't reach the local model" heads-up
+  (never silent). Each sub-check degrades independently.
 
 ## TODO
-- Flesh out the `self-diagnostics` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Add STT/TTS round-trip and disk-space warnings to the roll-up.

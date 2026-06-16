@@ -389,3 +389,18 @@ wiring + _SAFE_TOOLS.
 
 ### Tests — `tests.test_skills_learning` 4/4 PASS (offline; temp vault):
 empty deck, add validation (empty/one-sided), two-spec-form add + quiz, wiring.
+
+## Batch 10 — Meta: 6 skills (read-only self-introspection)  — COMPLETE
+
+### What was built
+- `tools/meta.py` (all read-only, in `_SAFE_TOOLS`): `dispatch_status`
+  (reuses agents/dispatch+taskboard+budget), `skill_list` (skills/registry),
+  `usage_report` (memory/thoughts + counts), `self_check` (sysinfo + tool count +
+  ollama probe), `vault_review` (vault note counts).
+- `routine-builder` reuses the existing `routines/engine.py` (no new tool).
+- **Deferred (write):** `memory-curator` promote (raw→wiki moves a file) →
+  confirm-gated TODO; review half works now.
+
+### Tests — `tests.test_skills_meta` 6/6 PASS (offline; ollama probe stubbed):
+skill_list summary/search/no-match, usage_report, self_check up/down,
+dispatch_status, vault_review empty/populated, wiring + _SAFE_TOOLS.

@@ -47,6 +47,8 @@ _SAFE_TOOLS = (
     "vault_search", "vault_read", "vault_recall",  # tier-three memory, local
                             # file-only reads (no API escalation — see vault_tools)
     "regex_test",           # offline regex sandbox (stdlib re; no network/spend)
+    "dispatch_status", "skill_list", "usage_report", "self_check",
+    "vault_review",         # read-only self-introspection (meta tools)
     "system_stats", "gpu_status", "process_list",  # read-only local telemetry
     "clipboard_read",       # read clipboard (set is excluded — explicit trigger)
     "obs_start_stream", "obs_stop_stream", "obs_scene",
@@ -63,6 +65,7 @@ _ARG_NAME = {
     "note_add": "text",
     "task_add": "text", "task_done": "spec",
     "journal_add": "text", "reminder_add": "text", "flashcard_add": "spec",
+    "skill_list": "query",
     "vault_search": "query", "vault_read": "name", "vault_recall": "query",
     "regex_test": "spec",
 }
