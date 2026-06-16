@@ -884,7 +884,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 elif is_calendar:
                     from copilot import google_workspace as gw
                     if gw.connected():
-                        reply = gw.calendar_today()
+                        # Gated calendar tool (explicit trigger -> allow_gated).
+                        reply = registry.run("calendar_brief", allow_gated=True)
                     else:
                         # Neil's preference: no API connected -> act like him
                         # and just open it in the browser.
@@ -893,7 +894,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 elif is_email:
                     from copilot import google_workspace as gw
                     if gw.connected():
-                        reply = gw.email_summary()
+                        # Gated triage tool: summarise + flag priority mail.
+                        reply = registry.run("email_triage", allow_gated=True)
                     else:
                         registry.run("browser_tab", "https://mail.google.com")
                         reply = "Google isn't linked yet, sir — opening Gmail in a tab instead."
