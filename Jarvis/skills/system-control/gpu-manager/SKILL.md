@@ -1,14 +1,23 @@
 ---
 name: gpu-manager
-description: Assign model roles across the available GPUs.
+description: Report GPU status and VRAM headroom.
+tools: gpu_status
 ---
 
-# Gpu Manager
+# GPU Manager
 
-Assign model roles across the available GPUs.
+Read-only GPU status (temp / VRAM / load) via `gpu_status` (nvidia-smi), reused
+from `tools/sysinfo.py`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Scope
+- **Read-only here.** Assigning GPU *roles* (which card runs the LLM vs the voice
+  stack) is the **launcher's** job at startup (`launcher.py` / `voice/gpu.py`),
+  not a runtime tool — changing it mid-session would disrupt loaded models.
+- This skill reports; it does not reassign.
+
+## Failure modes (all spoken)
+- nvidia-smi absent → "I can't see an NVIDIA GPU, sir."
+- Driver/query error → a spoken reason, no traceback.
 
 ## TODO
-- Flesh out the `gpu-manager` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Surface per-process VRAM owners (which model holds the memory).

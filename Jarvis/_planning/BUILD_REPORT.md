@@ -302,3 +302,22 @@ gated/empty/delegates/surfaces-refusal/pipeline-error, skill wiring, _SAFE_TOOLS
 
 ### Deferred (destructive scope): `shell` command execution (needs confirm gate
 + sign-off).
+
+## Batch 5 — System-control: 8 skills (read-only telemetry + clipboard)  — COMPLETE
+
+### What was built
+- `tools/sysinfo.py` (all read-only, in `_SAFE_TOOLS`): `system_stats` (psutil
+  CPU/RAM/disk), `gpu_status` (nvidia-smi), `process_list` (psutil top-by-mem).
+  Back system-monitor, gpu-manager, process-control.
+- `tools/clipboard.py` (pyperclip): `clipboard_read` (in `_SAFE_TOOLS`) +
+  `clipboard_set` (NOT in `_SAFE_TOOLS` — overwrites clipboard, explicit only).
+- Reuse-only skills: file-ops (`file_search/read/open`, `folder_list`),
+  screen-read (`screen_capture/describe`), input-automation
+  (`screen_click/type/press/scroll`).
+- **DEFERRED (destructive):** `backup` (file writes) and process **kill**
+  (process-control reads only); `file-ops` delete/move also deferred. All flagged
+  as confirm-gated TODOs, not built.
+
+### Tests — `tests.test_skills_system` 10/10 PASS (offline; deps mocked):
+sysinfo missing-dep / no-smi / query-error / happy, clipboard missing /
+round-trip / empty / backend-error, _SAFE_TOOLS gating, skill wiring.

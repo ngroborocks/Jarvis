@@ -1,14 +1,21 @@
 ---
 name: screen-read
-description: Capture and understand what is on screen.
+description: Capture and describe what's on screen.
+tools: screen_capture, screen_describe
 ---
 
 # Screen Read
 
-Capture and understand what is on screen.
+See what's on the monitor by REUSING the Computer-Control-Loop eyes
+(`tools/screen.py`):
+- `screen_capture` — grab a screenshot.
+- `screen_describe` — local VLM (qwen2.5vl) describes the screen / reads text.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+Both already exist; this skill just documents them as the "look at my screen"
+capability. Read-only (perceive step of the loop).
+
+## Failure modes (all spoken)
+- VLM/model unavailable → a spoken line from `tools/screen.py`, never a crash.
 
 ## TODO
-- Flesh out the `screen-read` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- "Read me the text in region X" once region cropping is wired.
