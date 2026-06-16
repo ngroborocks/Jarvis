@@ -1,3 +1,7 @@
 
 # Generated runtime file index (Phase 4B)
 file_index.json
+
+# Structured dispatch log (feat/brain-dispatch) — local training data, grows
+# unbounded; lives in the vault but is never committed.
+vault/dispatch_log/
