@@ -398,3 +398,53 @@ about coffee roasting", then "how is the learning going".
 - All sources are read-only (Phase 7 hard rule).
 
 Test: say "status report"; set `JARVIS_BRIEFING_TIME` a minute ahead and wait.
+
+## Long-term Vault (tier-three memory)
+
+The third memory tier (after working memory and the journal) is an
+**Obsidian-compatible vault** of plain-markdown notes, behind one swappable
+module (`memory/vault.py`). It is permanent, structured, linked knowledge — not
+a session log and never reloaded into RAM; it is queried by searching files and
+traversing `[[wikilinks]]`.
+
+```
+vault/
+  raw/        unprocessed captures (quick dumps, working-memory summaries)
+  wiki/       processed, linked notes — the durable knowledge layer
+  outputs/    finished reports written back by dispatched Claude jobs
+```
+
+- **Interface:** `capture` (→raw), `promote` (raw→wiki, inserts wikilinks),
+  `write_output` (→outputs), `read`, `search`, `linked`, `recall`, and a guarded
+  `purge`. Everything is local file I/O — **no embeddings, no network, no API.**
+- **Dispatch write-back:** every finished headless Claude job lands as a linked
+  note in `vault/outputs/` (`agents/dispatch.py`).
+- **Fast-lane read (no escalation):** the local model can answer from the vault
+  via the `vault_search` / `vault_read` / `vault_recall` tools — pure file reads,
+  so a vault lookup never spends the Claude budget.
+- **Safety:** FORGET-ALL is RAM-only and never touches the vault or `journal.md`
+  (`memory/forget_guard.py` declares the protected paths and is regression-tested).
+  Only the guarded `vault.purge(confirm=True)` may delete the vault.
+- **Tracked vs gitignored:** the vault is **tracked in git by default** (durability
+  + history). To keep private notes out of the repo, gitignore `vault/` and point
+  `JARVIS_VAULT_DIR` at a folder outside the repo with separate backup.
+
+### Working-memory budget
+
+`brain/memory_budget.py` keeps the in-RAM conversation bounded. When it exceeds
+the cap (`JARVIS_WORKING_MEM_MAX_TURNS`, default **20** turns), the oldest turns
+are summarized by the local model into `vault/raw/` and dropped from working
+memory — falling back to plain truncation if the local model is unavailable (the
+journal still holds every exchange). It never touches `journal.md` or the rest of
+the vault.
+
+### Running the tests
+
+From the code dir (`...\Jarvis\Jarvis`):
+
+```powershell
+.venv\Scripts\python.exe -m tests.test_vault            # 8 vault tests
+.venv\Scripts\python.exe -m tests.test_working_memory   # working-memory budget
+.venv\Scripts\python.exe -m tests.test_skills           # skill registry discovery
+.venv\Scripts\python.exe -m tests.test_phase3a          # existing suite
+```
