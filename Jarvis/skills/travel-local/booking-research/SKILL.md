@@ -1,14 +1,24 @@
 ---
 name: booking-research
-description: Compare flights and hotels. Research only, not purchasing.
+description: Research flights, hotels, and options (no booking).
+tools: web_search, summarize_url
 ---
 
 # Booking Research
 
-Compare flights and hotels. Research only, not purchasing.
+RESEARCH travel options by REUSING the gated `web_search` and `summarize_url`
+(digest a specific listing/page). The smart lane compares and summarises.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Status: RESEARCH ONLY — booking is deferred
+Actually **booking/paying** is an external account WRITE (spends money) and is
+**not built** — flagged as a confirm-gated TODO needing a provider integration +
+sign-off. Jarvis researches and presents options; Neil books.
+
+## Gating (rule #6)
+Both reused tools are gated (explicit trigger only).
+
+## Failure modes (all spoken)
+- No result / fetch error → explicit spoken lines (inherited), never a traceback.
 
 ## TODO
-- Flesh out the `booking-research` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Confirm-gated booking via a travel API (needs keys + Neil's sign-off).

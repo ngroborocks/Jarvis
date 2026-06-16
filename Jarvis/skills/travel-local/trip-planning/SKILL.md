@@ -1,14 +1,21 @@
 ---
 name: trip-planning
-description: Itineraries and logistics.
+description: Plan itineraries and capture them as tasks.
+tools: web_search, task_add
 ---
 
 # Trip Planning
 
-Itineraries and logistics.
+Plan a trip: the itinerary reasoning is the **smart lane**; it REUSES the gated
+`web_search` for options and `task_add` to capture each itinerary item as a to-do
+(read back with `task_list`). Pairs with `booking-research` (options) and
+`maps-local` (routes).
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Gating (rule #6)
+`web_search` is gated; `task_add` is the local vault to-do list.
+
+## Failure modes (all spoken)
+- Inherited from the reused tools — explicit spoken lines, never silent.
 
 ## TODO
-- Flesh out the `trip-planning` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Emit a single ordered itinerary note into `vault/outputs/` for review.
