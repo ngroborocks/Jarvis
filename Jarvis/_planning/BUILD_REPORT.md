@@ -467,3 +467,29 @@ expense-report, invoicing, subscription-audit. All **information/organization
 only**, not financial/tax advice; **no money movement** — sending invoices,
 charging, and cancelling subscriptions are **deferred** external WRITE actions
 (Neil's confirmed action). Tests — `tests.test_skills_money` 1/1 PASS.
+
+## Batch 17 — Travel-local: 3 skills (reuse-only)  — COMPLETE
+- `maps-local` (`browser_tab` + gated `web_search`), `booking-research` (gated
+  `web_search` + `summarize_url`, **research only** — booking deferred),
+  `trip-planning` (gated `web_search` + `task_add` itinerary). No new tools.
+- Tests — `tests.test_skills_travel` 1/1 PASS.
+
+## Batch 18 — Home-IoT: 2 skills  — COMPLETE
+- `tools/netinfo.py` — `network_info()`, read-only hostname+local-IP (stdlib
+  socket, no traffic/scanning), in `_SAFE_TOOLS`. Backs `network`.
+- `smart-home` **DEFERRED**: device control is an external write needing a hub
+  integration + confirm gate — not built.
+- Tests — `tests.test_skills_home` 3/3 PASS (incl. no-IP failure path).
+
+---
+
+# Flesh-out COMPLETE — all 15 branches done
+
+All 86 skills are now fleshed (no `Status: stub` markers remain). New per-batch
+tests all green; existing suites stay green. **Deferred (write/destructive, need
+sign-off):** shell exec; process kill; file delete/move; backup; reminder timed
+alerts; focus pomodoro timer; monitoring scheduled alerts; memory-curator
+vault-promote; messaging send; booking; smart-home control; invoicing send;
+subscription cancel; plus optional keyed add-ons (Steam, Spotify, Google
+Contacts sync, Discord). No edits to `supervisor.py` / `killswitch.py` /
+`brain/llm.py` in any batch.

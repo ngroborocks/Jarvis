@@ -52,6 +52,7 @@ _SAFE_TOOLS = (
     "dispatch_status", "skill_list", "usage_report", "self_check",
     "vault_review",         # read-only self-introspection (meta tools)
     "system_stats", "gpu_status", "process_list",  # read-only local telemetry
+    "network_info",         # read-only hostname + local IP (no traffic)
     "clipboard_read",       # read clipboard (set is excluded — explicit trigger)
     "obs_start_stream", "obs_stop_stream", "obs_scene",
 )
