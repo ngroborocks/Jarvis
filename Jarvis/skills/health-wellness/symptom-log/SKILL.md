@@ -5,14 +5,19 @@ description: Track symptoms over time. Information only, not diagnosis.
 
 # Symptom Log
 
-Track symptoms over time. Information only, not diagnosis.
+Record symptoms Neil reports, over time, and read them back (logging uses
+`journaling`/`notes`). This is a DIARY, not an assessment.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `symptom-log` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing `journaling`/`notes` tools and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Information only — NOT diagnosis or medical advice.** May store what Neil
+reports and summarize the timeline. Must NOT diagnose, name a likely condition,
+recommend treatment or medication, or triage severity as a clinician. For
+anything severe or sudden (chest pain, difficulty breathing, etc.) it says to
+contact emergency services. All interpretation → defer to a clinician.
