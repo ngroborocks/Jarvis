@@ -6,6 +6,101 @@ historical "why" and the things we learned the hard way.
 
 ---
 
+## Session 2026-06-16 — Vault (tier-three memory), working-mem budget, skills + flesh-out
+
+Big session: built the long-term **vault**, a **working-memory budget**, scaffolded
+**86 skill stubs**, then began turning stubs into **working skills** (notes/tasks,
+news/weather/daily-brief). Three branches: `feat/vault-and-skills` (built →
+**merged to main**), then `feat/flesh-skills` (batches 1–2, NOT merged).
+
+### Vault — tier-three long-term memory (`memory/vault.py`)
+- Obsidian-style tree `vault/{raw,wiki,outputs}` of plain markdown + YAML
+  frontmatter + `[[wikilinks]]`. Interface: `capture/promote/write_output/read/
+  search/linked/recall` + guarded `purge(confirm=True)`. **Pure local file I/O —
+  no embeddings, no vector store, no network/API.** That's what lets the local
+  fast lane read it (`vault_recall`) without escalating to Claude.
+- **Key safety finding:** the existing FORGET-ALL path is
+  `killswitch.do_forget()` → `llm.forget()` → `del messages[1:]` — a **pure
+  in-RAM wipe that does NO filesystem I/O**. So the vault/journal were already
+  safe; no kill-switch logic needed editing. Made it explicit + testable with
+  `memory/forget_guard.py` (declares vault/journal/skills as FORGET-protected) +
+  a FORGET-ALL isolation test. **Lesson:** prove the additive-only claim against
+  the actual code path before assuming you must edit a safety file.
+- **No PURGE existed in code** (only in docs) — added it as the additive guarded
+  `vault.purge(confirm=True)` so only it can delete the vault.
+- Dispatch write-back: every finished headless job lands a linked note in
+  `vault/outputs/` via one call in `agents/dispatch.py::_run()` (covers both
+  callers — voice loop + taskboard — behind the module boundary).
+- **Decision surfaced (left to Neil):** vault tracked in git (default) vs
+  gitignored for privacy. Left **tracked**.
+
+### Working-memory budget (`brain/memory_budget.py`)
+- Caps the in-RAM convo (`JARVIS_WORKING_MEM_MAX_TURNS=20`). Overflow →
+  summarize oldest turns via the local model into `vault/raw/`, then drop them;
+  **falls back to plain truncation if Ollama is down** (the journal already holds
+  every exchange, so truncation is safe). Touches only `messages[]` + `vault/raw/`.
+- **Built WITHOUT editing `brain/llm.py`**: the module imports `llm.messages` /
+  `llm._mem_lock` (uses, doesn't edit) and is invoked once per turn from
+  `voice/loop.py`. Collaborators (summarizer/capture/lock) are injectable so the
+  test exercises both summarize and truncate paths offline.
+
+### Skills scaffold (86 / 15 branches)
+- `skills/<branch>/<skill>/SKILL.md` with frontmatter (`name`, catalog one-liner
+  `description`) + `## TODO`. `skills/registry.py` walks the tree, parses
+  frontmatter (tiny dependency-free reader — no pyyaml dep), lazy-loads bodies.
+- 16 info-only skills (medical/legal/finance/money/health/security) carry a
+  `## Boundaries` section.
+
+### Flesh-out batch 1 — notes + tasks (vault-backed)
+- **notes repointed** from `~/Documents/jarvis_notes.md` to the vault
+  (`vault.capture`, tagged `note`). **Migration on first use**: import the legacy
+  file into the vault, rename original to `.bak` (idempotent; no-op if absent) —
+  so no notes are orphaned. Added an optional `tags=` arg to `vault.capture`
+  (additive; default `['raw']`).
+- **tasks** = one Obsidian checklist `vault/tasks.md`. `task_done` matching must
+  survive STT: case-insensitive **substring** (priority `!`/`!!` stripped),
+  **index** form ("mark task 2 done" / bare number), and **ambiguity** (multiple
+  substring matches → read candidates, ask which, mark nothing).
+- **FORGET-ALL decision (flagged for sign-off):** notes + tasks live in the
+  FORGET-protected vault, so they **survive FORGET-ALL** while working memory
+  does not — deliberate (durable knowledge vs conversation state).
+
+### Flesh-out batch 2 — news + weather + daily-brief
+- **weather**: keyless **Open-Meteo** (no API key, stdlib urllib) — geocode →
+  current/forecast → WMO-code description. **Gated** (network); explicit voice
+  trigger only.
+- **news**: short brief by topic, **reusing** the DuckDuckGo fetcher already in
+  `tools/websearch.py` (no new dep). **Gated**. (Instant-answers are thin for
+  real headlines — flagged to swap in `ddgs` later.)
+- **daily-brief**: did NOT reimplement — reused the Phase-7 briefing
+  (`copilot/briefing.py`) and added `tasks`/`weather`/`news` source collectors to
+  `copilot/sources.py`. tasks is always-on (reads `vault/tasks.md`); weather/news
+  are **opt-in** (`WEATHER_LOCATION`/`NEWS_TOPICS`) so the always-on/scheduled
+  briefing makes **no surprise network calls**.
+- **Gating pattern:** external/network tools register `gated=True` and stay OUT of
+  the agent's `_SAFE_TOOLS`; they run only via explicit voice fast-paths that set
+  `allow_gated=True` (same mechanism as `web_search`). `daily_brief` is ungated
+  (read-only assembly).
+
+### Gotchas / lessons this session
+- **Bash heredoc + apostrophes**: `python - <<'PY' … "Jarvis's" … PY` died with
+  "unexpected EOF". Write the generator to a temp `.py` file (outside the repo)
+  and run it instead, or avoid apostrophes in heredocs.
+- **`test_phase3a` is environment-dependent**: `test_ai_search_gated_and_no_key`
+  asserts NO Gemini key, but the real `.env` has one → it "fails". Not a
+  regression; run with `GEMINI_API_KEY= GROK_API_KEY=` to confirm green.
+- **Skill = code + doc**: a working skill is real logic in `tools/<skill>.py`
+  (registered, gated if external) + a `SKILL.md` with a `tools:` frontmatter line
+  linking to its registry tools + a batch test. Keeps the markdown catalog tied
+  to actual implementations.
+- **Discipline that held all session:** never edited `supervisor.py`,
+  `killswitch.py`, or `brain/llm.py`; verified clean in each commit. Vault tests
+  redirect storage via `vault.set_root(tmp)`; info-batch tests monkeypatch the
+  HTTP fetchers so everything runs offline.
+- Benign: git prints `LF will be replaced by CRLF` on Windows checkouts — ignore.
+
+---
+
 ## Session 2026-06-07 — Kill switch debugging + Phase 2/4/6 specs
 
 ### Kill switch saga (the big one)
