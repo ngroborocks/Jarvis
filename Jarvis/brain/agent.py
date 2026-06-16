@@ -42,6 +42,7 @@ _SAFE_TOOLS = (
     "journal_add", "journal_read",         # dated vault journal (append/read)
     "reminder_add", "reminder_list",       # vault reminders (alerting deferred)
     "flashcard_add", "flashcard_quiz",     # vault flashcard deck (append/review)
+    "contact_add", "contact_lookup",       # vault address book (append/lookup)
     "daily_brief",          # read-only morning rollup (news/weather are GATED,
                             # so they are NOT here — reached via explicit triggers)
     "vault_search", "vault_read", "vault_recall",  # tier-three memory, local
@@ -65,7 +66,7 @@ _ARG_NAME = {
     "note_add": "text",
     "task_add": "text", "task_done": "spec",
     "journal_add": "text", "reminder_add": "text", "flashcard_add": "spec",
-    "skill_list": "query",
+    "skill_list": "query", "contact_add": "spec", "contact_lookup": "query",
     "vault_search": "query", "vault_read": "name", "vault_recall": "query",
     "regex_test": "spec",
 }

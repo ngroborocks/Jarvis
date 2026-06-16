@@ -25,7 +25,7 @@ def register_all() -> list[str]:
                 "tools.devjobs", "tools.sysinfo", "tools.clipboard",
                 "tools.translate", "tools.transcribe", "tools.summarize_url",
                 "tools.journaling", "tools.reminders", "tools.flashcards",
-                "tools.meta"):
+                "tools.meta", "tools.contacts"):
         try:
             __import__(mod)
         except Exception as e:                  # never let one bad module block others

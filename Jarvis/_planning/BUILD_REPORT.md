@@ -418,3 +418,15 @@ documented as gated TODOs; launching the apps works today.
 
 ### Tests — `tests.test_skills_entertainment` 3/3 PASS (offline):
 wiring resolves, search gated + rule #2, Steam/Spotify add-ons not built.
+
+## Batch 12 — Communication (remaining 3): contacts + reuse  — COMPLETE
+
+### What was built
+- `tools/contacts.py` — `contact_add`/`contact_lookup`, vault address book
+  (`vault/contacts.md`). In `_SAFE_TOOLS`, FORGET-protected. Backs `contacts`.
+- `meeting-notes` reuses `note_add`/`note_read` + `transcribe_file`.
+- `messaging` reuses `app_open`; **sending DEFERRED** (external account write —
+  needs per-platform keys + confirm gate).
+
+### Tests — `tests.test_skills_comm2` 3/3 PASS (offline; temp vault):
+contact validation/empty-lookup, roundtrip/no-match, wiring + deferred send.
