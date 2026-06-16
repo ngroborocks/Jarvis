@@ -357,3 +357,22 @@ timer — not edited, hard rule). On-demand checks work now.
 ### Tests — `tests.test_skills_info2` 6/6 PASS (offline; fetch+model mocked):
 summarize gated/happy/no-url/fetch-error/empty-page/model-down/empty-summary,
 wiring + finance boundary.
+
+## Batch 8 — Productivity (remaining 4): journaling + reminders + reuse  — COMPLETE
+
+### What was built
+- `tools/journaling.py` — `journal_add`/`journal_read`, dated journal in
+  `vault/journal-entries.md` (reuses `vault.VAULT_DIR`). Append/read, in
+  `_SAFE_TOOLS`. FORGET-protected (survives FORGET-ALL).
+- `tools/reminders.py` — `reminder_add`/`reminder_list`, Obsidian checklist in
+  `vault/reminders.md`. In `_SAFE_TOOLS`. Time phrase stored verbatim.
+- `planning` reuses `task_add`/`task_list` + the step-planner (smart lane).
+- `focus` smart-lane doc.
+
+### Deferred (need a Supervisor-owned timer — supervisor.py not edited, hard rule):
+reminder **timed alerts** (storage/list work now; `reminder_add` says so aloud)
+and `focus` **pomodoro timer**.
+
+### Tests — `tests.test_skills_productivity2` 4/4 PASS (offline; temp vault):
+journaling empty/roundtrip/vault-durable, reminders empty/roundtrip/honest-defer,
+wiring + _SAFE_TOOLS.

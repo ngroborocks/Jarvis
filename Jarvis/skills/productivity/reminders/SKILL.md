@@ -1,14 +1,31 @@
 ---
 name: reminders
-description: Time- and context-based nudges.
+description: Store reminders. (Timed alerts deferred.)
+tools: reminder_add, reminder_list
 ---
 
 # Reminders
 
-Time- and context-based nudges.
+A durable reminder list in the vault (`vault/reminders.md`, Obsidian checklist)
+via `tools/reminders.py`. Reuses the tasks/notes vault root.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## How it works
+- `reminder_add(text)` — stores a reminder; any time phrase ("tomorrow 9am") is
+  kept verbatim with it.
+- `reminder_list()` — reads open reminders.
+
+## Deferred: proactive timed alerts
+**Firing** a reminder at its time needs a Supervisor-owned timer. Editing
+`supervisor.py` is out of scope (hard rule), so the alarm half is a flagged TODO,
+not built — `reminder_add` says so out loud when it saves. Storing/listing work
+now; nothing is lost when the timer is wired later.
+
+## FORGET-ALL behavior
+In the FORGET-protected vault → reminders **survive FORGET-ALL**.
+
+## Failure modes (all spoken, never silent)
+- Empty text → asks what to remind. No reminders → explicit line.
+- I/O error → a spoken ToolError, never a traceback.
 
 ## TODO
-- Flesh out the `reminders` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Supervisor-owned timer + desktop/ntfy alert at the due time (Neil's sign-off).
