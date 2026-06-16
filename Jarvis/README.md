@@ -438,6 +438,29 @@ memory — falling back to plain truncation if the local model is unavailable (t
 journal still holds every exchange). It never touches `journal.md` or the rest of
 the vault.
 
+## Skill tree (lazy-loaded capabilities)
+
+`skills/<branch>/<skill-name>/SKILL.md` scaffolds the catalog from
+`_planning/jarvis_skill_catalog.md` — **86 skills across 15 branches**. Each
+`SKILL.md` has YAML frontmatter (`name`, `description`); the `description` is the
+catalog one-liner the router matches against to lazy-load only the skill the
+moment needs. These are **stubs** (intent + `## TODO`) — the smart lane (Claude)
+handles every skill until a heavy hitter is distilled into a local specialist.
+
+`skills/registry.py` walks the tree and reads frontmatter:
+
+```python
+from skills import registry
+registry.names()      # all 86 skill names
+registry.branches()   # {branch: [skill names]}
+registry.get("regex").load()   # lazy-load the full SKILL.md body
+```
+
+The medical, legal, finance/money, health, and security skills (16 in total)
+carry an info-only limit in their description **and** a `## Boundaries` section:
+they surface and organize information and do not diagnose, prescribe, give
+financial or legal advice, or perform offensive security actions.
+
 ### Running the tests
 
 From the code dir (`...\Jarvis\Jarvis`):
