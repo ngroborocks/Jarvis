@@ -1000,6 +1000,15 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         llm.record_exchange(user_text, reply)
                     except Exception:
                         pass
+                # Working-memory budget: keep messages[] bounded once per turn.
+                # Best-effort and additive — summarizes overflow into vault/raw/
+                # (or plain-truncates if the local model is down) and never
+                # touches journal.md. See brain/memory_budget.py.
+                try:
+                    from brain import memory_budget
+                    memory_budget.maybe_trim()
+                except Exception:
+                    pass
 
             if STOP.is_set():
                 break
