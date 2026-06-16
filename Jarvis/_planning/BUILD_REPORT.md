@@ -155,3 +155,59 @@ memory: working-memory budget (summarize to vault/raw or truncate)
 vault: wire dispatch write-back + fast-lane read tools
 vault: tier-three memory module + dir tree + FORGET guard
 ```
+
+---
+
+# Flesh-out Report — Skills (`feat/flesh-skills`, off main)
+
+Turning the stub skills into working skills, one branch per batch. Stops between
+batches for review. No edits to `supervisor.py` / `killswitch.py` / `brain/llm.py`.
+
+## Batch 1 — Productivity: `notes`, `tasks` (vault-backed)  — COMPLETE
+
+### What was built
+- **`notes` repointed to the vault.** `tools/notes.py` now captures into
+  `vault/raw/` (tagged `note`) via `vault.capture(...)` instead of
+  `~/Documents/jarvis_notes.md`. Tool names (`note_add`/`note_read`) and voice
+  triggers unchanged.
+  - **Migration (no data orphaned):** on first use, an existing
+    `~/Documents/jarvis_notes.md` is imported into the vault as one `note`-tagged
+    capture, then renamed to `jarvis_notes.md.bak`. Idempotent; clean no-op if absent.
+- **`tasks` — new `tools/tasks.py`.** A single Obsidian checklist note,
+  `vault/tasks.md`, with `task_add` (priority via `!`/`!!`), `task_list`
+  (priority-ordered; its numbering is the index for done), and `task_done`:
+  - case-insensitive **substring** match (priority markers stripped) — one match closes it;
+  - **index** form ("mark task 2 done" / bare number);
+  - **ambiguous** substring → reads the candidates and asks which (marks nothing).
+- **`vault.capture` extended** with an optional `tags` param (additive; default
+  `['raw']` unchanged) so notes can be `note`-tagged.
+- **Wiring:** registered both modules in `tools/bootstrap.py`; added
+  `task_add/task_list/task_done` to `brain/agent.py` `_SAFE_TOOLS`/`_ARG_NAME`;
+  added a tasks voice fast-path in `voice/loop.py` mirroring notes.
+- **`skills/registry.py`** extended (additive) to parse an optional `tools:`
+  frontmatter field; `notes`/`tasks` SKILL.md bodies fleshed out (intent, tools,
+  triggers, FORGET-ALL behavior) with `tools:` linking to their registry tools.
+
+### Files
+- Added: `tools/tasks.py`, `tests/test_skills_productivity.py`
+- Changed: `tools/notes.py` (repoint+migrate), `memory/vault.py` (tags param),
+  `tools/bootstrap.py`, `brain/agent.py`, `voice/loop.py`, `skills/registry.py`,
+  `skills/productivity/notes/SKILL.md`, `skills/productivity/tasks/SKILL.md`
+
+### Tests
+- `tests.test_skills_productivity` — **9/9 PASS**: notes migration→vault (+.bak,
+  idempotent), no-op-when-absent, note add/read round-trip, task priority order,
+  task_done single-substring, multiple-match ambiguity, index form, bare-number
+  + no-match, and skill↔tool wiring.
+- Regressions all green: `test_skills` 5/5, `test_vault` 8/8,
+  `test_working_memory` 3/3, `test_phase3a` (provider keys cleared).
+
+### FORGET-ALL decision (condition #3) — **needs your sign-off**
+**Notes and tasks SURVIVE a FORGET-ALL; working memory does not.** Both live in
+the vault (`vault/raw/` and `vault/tasks.md`), which is FORGET-protected
+(`memory/forget_guard.py`). FORGET-ALL only wipes the in-RAM conversation, never
+the vault — so it clears what Jarvis was *talking about* but keeps captured notes
+and the to-do list. Only a guarded PURGE removes the vault. Achieved purely via
+storage location (no kill-switch logic was touched). Documented in both SKILL.md
+files. **If you'd rather notes be wiped by FORGET-ALL, say so and I'll move note
+captures out of the protected vault.**

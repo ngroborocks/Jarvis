@@ -249,6 +249,36 @@ def _note_intent(text: str) -> tuple[str, str] | None:
         return ("note_add", m.group("t").strip())
     return None
 
+
+# Voice tasks (mirrors notes): capture/list/complete to-dos in the vault.
+_TASK_ADD_RE = re.compile(
+    r"^(?:please\s+)?(?:add|make|create|new)\s+(?:a\s+|an\s+)?(?:task|to-?do)\s*"
+    r"(?:saying|that|to|about|:)?\s*(?P<t>.+)$", re.I)
+_TASK_DONE_RE = re.compile(
+    r"^(?:please\s+)?(?:mark|set|check|cross)\s+(?:off\s+)?(?P<t>.+?)\s+"
+    r"(?:as\s+)?(?:done|complete|completed|off|finished)\b.*$", re.I)
+_TASK_DONE2_RE = re.compile(
+    r"^(?:please\s+)?(?:complete|finish|cross off)\s+(?P<t>.+)$", re.I)
+_TASK_LIST_TRIGGERS = ("list my tasks", "list tasks", "what are my tasks",
+                       "my task list", "my to-do list", "my todo list",
+                       "read my tasks", "show my tasks", "what tasks",
+                       "what's on my list", "whats on my list")
+
+
+def _task_intent(text: str) -> tuple[str, str] | None:
+    """('task_add', text) | ('task_list', '') | ('task_done', spec) | None."""
+    t = text.strip().rstrip(".!?")
+    low = t.lower()
+    if any(x in low for x in _TASK_LIST_TRIGGERS):
+        return ("task_list", "")
+    m = _TASK_DONE_RE.match(t) or _TASK_DONE2_RE.match(t)
+    if m:
+        return ("task_done", m.group("t").strip())
+    m = _TASK_ADD_RE.match(t)
+    if m:
+        return ("task_add", m.group("t").strip())
+    return None
+
 # Screen control (Computer Control Loop, 2026-06-12): click/press/scroll by
 # voice. "press X" is a KEY when X is a known key name, otherwise a click
 # ("press the submit button" clicks; "press enter" presses).
@@ -711,6 +741,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_screen_describe = any(t in t_low for t in _SCREEN_DESCRIBE_PREFIXES)
                 screen_ctl = _screen_control_intent(route_text)
                 note_req = _note_intent(route_text)
+                task_req = _task_intent(route_text)
                 datetime_reply = _datetime_reply(route_text)
                 learn_topic = _strip_prefix(route_text, _LEARN_PREFIXES)
                 know_topic = _strip_prefix(route_text, _KNOW_PREFIXES)
@@ -745,6 +776,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or is_inbox or is_index_refresh
                               or is_screen_capture or is_screen_describe
                               or screen_ctl is not None or note_req is not None
+                              or task_req is not None
                               or datetime_reply is not None
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
@@ -892,6 +924,13 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                                  else registry.run(n_tool))
                     except registry.ToolError as e:
                         reply = f"I couldn't manage that note, sir. ({e})"
+                elif task_req is not None:
+                    tk_tool, tk_arg = task_req
+                    try:
+                        reply = (registry.run(tk_tool, tk_arg) if tk_arg
+                                 else registry.run(tk_tool))
+                    except registry.ToolError as e:
+                        reply = f"I couldn't manage that task, sir. ({e})"
                 elif routine_reply is not None:
                     reply = routine_reply
                 else:
@@ -965,6 +1004,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     "screen" if (screen_ctl is not None or is_screen_capture
                                  or is_screen_describe) else
                     "notes" if note_req is not None else
+                    "tasks" if task_req is not None else
                     "desktop" if desktop_req is not None else
                     "dispatch" if _is_dispatch(_WAKE_RE.sub("", user_text.strip())) else
                     "search" if (search_query is not None or ai_req is not None) else
