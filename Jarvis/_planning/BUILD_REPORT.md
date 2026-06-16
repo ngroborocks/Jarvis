@@ -211,3 +211,53 @@ and the to-do list. Only a guarded PURGE removes the vault. Achieved purely via
 storage location (no kill-switch logic was touched). Documented in both SKILL.md
 files. **If you'd rather notes be wiped by FORGET-ALL, say so and I'll move note
 captures out of the protected vault.**
+
+## Batch 2 — Information: `news`, `weather`, `daily-brief`  — COMPLETE
+
+### What was built
+- **`weather` — new `tools/weather.py`.** Current conditions + today's high/low +
+  rain chance via **Open-Meteo (free, keyless, stdlib urllib)**: geocode → fetch →
+  WMO-code description. **Gated** (network); reached only via the explicit voice
+  fast-path (`allow_gated=True`). Location = spoken place, else `WEATHER_LOCATION`.
+- **`news` — new `tools/news.py`.** Short brief by topic, **reusing** the existing
+  DuckDuckGo fetcher in `tools/websearch.py` (no new dependency, no key).
+  **Gated**; topic = spoken, else `NEWS_TOPICS`, else general headlines.
+- **`daily-brief` — reuses the Phase-7 briefing**, not a reimplementation.
+  `tools/daily_brief.py` exposes `daily_brief()` → `copilot.briefing.briefing()`.
+  Added **`tasks`/`weather`/`news` source collectors** to `copilot/sources.py`:
+  tasks is local/always-on (reads `vault/tasks.md`); weather/news are **opt-in**
+  (only fetch when `WEATHER_LOCATION`/`NEWS_TOPICS` are set) so the always-on /
+  scheduled briefing makes **no surprise network calls**.
+
+### Gating (rule #6) — how external calls are fenced
+- `weather` and `news` are registered `gated=True` and are **NOT** in the agent's
+  free tool list. They run only via explicit voice triggers that set
+  `allow_gated=True` (same mechanism as `web_search`).
+- The briefing's network sources are opt-in via env, i.e. user-consented.
+- `daily_brief` itself is ungated (read-only assembly) — consistent with the
+  existing voice-triggered briefing.
+
+### Files
+- Added: `tools/weather.py`, `tools/news.py`, `tools/daily_brief.py`,
+  `tests/test_skills_information.py`
+- Changed: `copilot/sources.py` (3 collectors), `tools/bootstrap.py`,
+  `brain/agent.py` (`daily_brief` in `_SAFE_TOOLS`), `voice/loop.py`
+  (weather/news fast-paths + handlers), `.env.example`
+  (`WEATHER_LOCATION`/`NEWS_TOPICS`), and the three SKILL.md files.
+
+### Tests
+- `tests.test_skills_information` — **8/8 PASS** (all offline; fetchers
+  monkeypatched): weather formatting, weather gated + opt-in run, weather
+  location resolution, news gated + topic resolution, tasks source reads the
+  vault, weather/news sources are opt-in, daily_brief composes the briefing, and
+  skill↔tool wiring.
+- Regressions green: `test_skills_productivity` 9/9, `test_skills` 5/5,
+  `test_vault` 8/8, `test_working_memory` 3/3, `test_phase3a` (keys cleared).
+
+### Notes / flags
+- No edits to `supervisor.py` / `killswitch.py` / `brain/llm.py`.
+- `news`'s DuckDuckGo instant-answers are thin for true headlines — flagged in the
+  SKILL.md TODO (could swap in the `ddgs` package later). No `## Boundaries` here
+  (none of these are the info-only medical/legal/finance/health/security set).
+- `Jarvis/handoff.md` still carries the pre-existing, non-mine working-tree edit —
+  left untouched again (not staged/committed/reverted).

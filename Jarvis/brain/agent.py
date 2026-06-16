@@ -39,6 +39,8 @@ _SAFE_TOOLS = (
                             # confirm-gate inside the tool)
     "note_add", "note_read",  # real notes — kills the "note added" confab
     "task_add", "task_list", "task_done",  # to-dos in the vault (tasks.md)
+    "daily_brief",          # read-only morning rollup (news/weather are GATED,
+                            # so they are NOT here — reached via explicit triggers)
     "vault_search", "vault_read", "vault_recall",  # tier-three memory, local
                             # file-only reads (no API escalation — see vault_tools)
     "obs_start_stream", "obs_stop_stream", "obs_scene",

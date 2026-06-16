@@ -394,6 +394,55 @@ def _do_websearch(query: str) -> str:
         return f"I couldn't search just now, sir. ({e})"
 
 
+# Information lane: weather + news. Both are GATED tools (network); these
+# explicit triggers are the only voice path that opts them in (allow_gated=True),
+# mirroring web_search above.
+_WEATHER_TRIGGERS = ("what's the weather", "what is the weather", "whats the weather",
+                     "how's the weather", "hows the weather", "the weather",
+                     "what's the forecast", "what is the forecast", "the forecast",
+                     "weather forecast", "weather in", "weather for",
+                     "weather today", "weather tomorrow")
+_NEWS_TRIGGERS = ("what's the news", "what is the news", "whats the news",
+                  "the news", "news about", "news on", "any news", "latest news",
+                  "headlines", "give me the news", "catch me up on the news")
+_TAIL_FILLER = re.compile(r"\s+(today|tomorrow|right now|now|please|currently)$", re.I)
+
+
+def _weather_query(text: str) -> str | None:
+    """Return a location ('' = default/WEATHER_LOCATION) if `text` asks for
+    weather, else None."""
+    t = text.strip().rstrip(".!?")
+    if not any(p in t.lower() for p in _WEATHER_TRIGGERS):
+        return None
+    m = re.search(r"\b(?:in|for)\s+(.+)$", t, re.I)
+    loc = m.group(1).strip() if m else ""
+    return _TAIL_FILLER.sub("", loc).strip()
+
+
+def _news_query(text: str) -> str | None:
+    """Return a topic ('' = default/NEWS_TOPICS) if `text` asks for news, else None."""
+    t = text.strip().rstrip(".!?")
+    if not any(p in t.lower() for p in _NEWS_TRIGGERS):
+        return None
+    m = re.search(r"\b(?:about|on|regarding)\s+(.+)$", t, re.I)
+    topic = m.group(1).strip() if m else ""
+    return _TAIL_FILLER.sub("", topic).strip()
+
+
+def _do_weather(location: str) -> str:
+    try:
+        return registry.run("weather", location, allow_gated=True)
+    except registry.ToolError as e:
+        return f"I couldn't get the weather just now, sir. ({e})"
+
+
+def _do_news(topic: str) -> str:
+    try:
+        return registry.run("news", topic, allow_gated=True)
+    except registry.ToolError as e:
+        return f"I couldn't pull the news just now, sir. ({e})"
+
+
 def _file_op(text: str) -> tuple[str, str] | None:
     """Return (op, arg) if text matches a file trigger, else None.
     op is one of: search, open, summarize. Service words ("open my email")
@@ -742,6 +791,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 screen_ctl = _screen_control_intent(route_text)
                 note_req = _note_intent(route_text)
                 task_req = _task_intent(route_text)
+                weather_req = _weather_query(route_text)
+                news_req = _news_query(route_text)
                 datetime_reply = _datetime_reply(route_text)
                 learn_topic = _strip_prefix(route_text, _LEARN_PREFIXES)
                 know_topic = _strip_prefix(route_text, _KNOW_PREFIXES)
@@ -777,6 +828,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or is_screen_capture or is_screen_describe
                               or screen_ctl is not None or note_req is not None
                               or task_req is not None
+                              or weather_req is not None or news_req is not None
                               or datetime_reply is not None
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
@@ -931,6 +983,10 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                                  else registry.run(tk_tool))
                     except registry.ToolError as e:
                         reply = f"I couldn't manage that task, sir. ({e})"
+                elif weather_req is not None:
+                    reply = _do_weather(weather_req)
+                elif news_req is not None:
+                    reply = _do_news(news_req)
                 elif routine_reply is not None:
                     reply = routine_reply
                 else:
@@ -1005,6 +1061,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                                  or is_screen_describe) else
                     "notes" if note_req is not None else
                     "tasks" if task_req is not None else
+                    "weather" if weather_req is not None else
+                    "news" if news_req is not None else
                     "desktop" if desktop_req is not None else
                     "dispatch" if _is_dispatch(_WAKE_RE.sub("", user_text.strip())) else
                     "search" if (search_query is not None or ai_req is not None) else

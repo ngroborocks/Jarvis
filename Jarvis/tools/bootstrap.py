@@ -20,7 +20,8 @@ def register_all() -> list[str]:
                 "tools.files", "tools.file_index", "tools.inbox",
                 "tools.screen", "tools.screen_control", "tools.input_inject",
                 "tools.desktop", "tools.notes", "tools.vault_tools",
-                "tools.tasks"):
+                "tools.tasks", "tools.weather", "tools.news",
+                "tools.daily_brief"):
         try:
             __import__(mod)
         except Exception as e:                  # never let one bad module block others

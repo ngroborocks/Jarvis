@@ -182,6 +182,56 @@ def _steam() -> dict:
     return _na("steam key set but integration not built yet")
 
 
+@source("tasks")
+def _tasks() -> dict:
+    """Open to-dos from the vault (vault/tasks.md). Local, always available."""
+    try:
+        from tools import tasks as tasks_tool
+        opens = tasks_tool._open_sorted()
+        if not opens:
+            return {"connected": True, "summary": "", "details": [], "alerts": []}
+        top = "; ".join(t["text"] for t in opens[:3])
+        alerts = [f"High-priority task: {t['text']}"
+                  for t in opens if t["priority"] == 2][:2]
+        return {"connected": True,
+                "summary": f"Tasks: {len(opens)} open"
+                           + (f", top: {top}." if top else "."),
+                "details": [t["text"] for t in opens[:5]],
+                "alerts": alerts}
+    except Exception as e:
+        return _na(f"tasks unavailable ({e})")
+
+
+@source("weather")
+def _weather() -> dict:
+    """Opt-in: only fetches when WEATHER_LOCATION is set, so the always-on
+    briefing makes no surprise network calls. Reuses tools/weather.py."""
+    loc = os.getenv("WEATHER_LOCATION", "").strip()
+    if not loc:
+        return _na("weather not configured (set WEATHER_LOCATION)")
+    try:
+        from tools import weather as weather_tool
+        return {"connected": True, "summary": weather_tool.get_weather(loc),
+                "details": [], "alerts": []}
+    except Exception as e:
+        return _na(f"weather unavailable ({e})")
+
+
+@source("news")
+def _news() -> dict:
+    """Opt-in: only fetches when NEWS_TOPICS is set. Reuses tools/news.py."""
+    topics = [t.strip() for t in os.getenv("NEWS_TOPICS", "").split(",") if t.strip()]
+    if not topics:
+        return _na("news not configured (set NEWS_TOPICS)")
+    try:
+        from tools import news as news_tool
+        bits = [news_tool.get_news(t) for t in topics[:2]]
+        return {"connected": True, "summary": " ".join(bits),
+                "details": [], "alerts": []}
+    except Exception as e:
+        return _na(f"news unavailable ({e})")
+
+
 def collect_all() -> dict[str, dict]:
     """Run every collector, each isolated — one failure never spreads."""
     out = {}
