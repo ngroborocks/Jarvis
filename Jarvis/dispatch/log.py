@@ -27,7 +27,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from memory import vault
@@ -42,6 +43,23 @@ SCHEMA = (
 
 # Sentinel for a not-yet-labelled outcome (later correct/incorrect labelling).
 OUTCOME_UNLABELLED = "unlabeled"
+
+# Timestamps double as record IDs for miss-flag corrections, so they MUST be
+# unique — two rapid make_record() calls otherwise collide (the clock may not
+# tick between them) and a single miss-flag would mark the wrong record. Hand out
+# strictly-increasing UTC timestamps within the process.
+_ts_lock = threading.Lock()
+_last_ts: datetime | None = None
+
+
+def _unique_now() -> str:
+    global _last_ts
+    with _ts_lock:
+        ts = datetime.now(timezone.utc)
+        if _last_ts is not None and ts <= _last_ts:
+            ts = _last_ts + timedelta(microseconds=1)
+        _last_ts = ts
+        return ts.isoformat()
 
 
 def log_dir() -> Path:
@@ -68,7 +86,7 @@ def make_record(raw_request: str, chosen_skill: str, *,
         except Exception:
             model_id = "unknown"
     return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": _unique_now(),               # unique -> safe miss-flag ID
         "raw_request": str(raw_request or ""),
         "chosen_skill": str(chosen_skill or ""),
         "confidence": confidence,
