@@ -75,6 +75,14 @@ def handle(user_text: str, fallback: Callable[[str], str]) -> str:
             if registry.get(_LAUNCH_TOOL) is not None:
                 router.route(text)             # logs the launch decision (no model call)
                 outcome = honesty.run_tool_honestly(_LAUNCH_TOOL, target)  # ungated
+                if outcome.verdict == honesty.FAILURE:
+                    # Honest failure stands (and trips ask-and-learn). OPTIONALLY
+                    # add a gated "did you mean?" web suggestion — OFF by default,
+                    # suggestion only, never launches (Task 4).
+                    from dispatch import app_suggest
+                    extra = app_suggest.maybe_suggest(target)
+                    if extra:
+                        return outcome.message + " " + extra
                 return outcome.message
     except Exception:
         pass
