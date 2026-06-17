@@ -26,6 +26,7 @@ _SAFE_TOOLS tuple, which is in a protected file).
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -114,13 +115,18 @@ def dispatch_log_append(record) -> str:
     return "dispatch record logged"
 
 
-def read_records(limit: int | None = None) -> list[dict]:
-    """Read back records across shards (newest last). For inspection/tests."""
+def read_records(limit: int | None = None, apply_labels: bool = True) -> list[dict]:
+    """Read records across the date shards (newest last). For inspection/tests.
+
+    The main log is append-only and never mutated; miss-flag corrections live in
+    a sibling `corrections.jsonl`. With apply_labels=True the latest correction
+    for a record is overlaid onto its `outcome_placeholder`, so a flagged entry
+    reads back as 'incorrect' without ever rewriting the log."""
     out: list[dict] = []
     d = log_dir()
     if not d.exists():
         return out
-    for shard in sorted(d.glob("*.jsonl")):
+    for shard in sorted(d.glob("[0-9]*.jsonl")):          # date shards only
         for line in shard.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line:
@@ -128,10 +134,90 @@ def read_records(limit: int | None = None) -> list[dict]:
                     out.append(json.loads(line))
                 except json.JSONDecodeError:
                     continue
+    if apply_labels:
+        labels = _read_corrections()
+        for rec in out:
+            ts = rec.get("timestamp")
+            if ts in labels:
+                rec["outcome_placeholder"] = labels[ts]
     return out[-limit:] if limit else out
 
 
+# --- miss-flagging (Task 4): mark the most recent decision incorrect ----------
+OUTCOME_INCORRECT = "incorrect"
+
+# Trigger phrases the live input path can match to flag the last decision in the
+# moment (e.g. spoken "that was wrong"). No new Supervisor logic — this is a
+# matcher the EXISTING keyword fast-path / an F-key handler can call.
+_MISS_FLAG_PHRASES = (
+    "that was wrong", "that's wrong", "thats wrong", "that was incorrect",
+    "that is wrong", "you got that wrong", "that's not right", "thats not right",
+    "wrong jarvis", "mark that wrong", "flag that", "that was a miss",
+    "wrong answer", "that was the wrong",
+)
+_WAKE_STRIP = re.compile(r"^(?:hey |ok |okay )?jarvis[,!.\s]*", re.I)
+
+
+def is_miss_flag(text: str) -> bool:
+    """True if `text` is a 'that was wrong' correction trigger."""
+    t = _WAKE_STRIP.sub("", (text or "").strip().lower()).rstrip(".!? ")
+    return any(p in t for p in _MISS_FLAG_PHRASES)
+
+
+def corrections_file() -> Path:
+    return log_dir() / "corrections.jsonl"
+
+
+def _read_corrections() -> dict:
+    """Map target_timestamp -> latest outcome label (last write wins)."""
+    f = corrections_file()
+    labels: dict = {}
+    if not f.exists():
+        return labels
+    for line in f.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            c = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        ts = c.get("target_timestamp")
+        if ts:
+            labels[ts] = c.get("outcome", OUTCOME_INCORRECT)
+    return labels
+
+
+def flag_last(reason: str | None = None) -> str:
+    """LOCAL, append-only. Mark the MOST RECENT dispatch decision as incorrect by
+    appending a correction record (the main log is never rewritten). Pure file
+    I/O — never calls another tool, so it can never reach a gated action."""
+    recs = read_records(apply_labels=False)
+    if not recs:
+        return "There's no recent decision to flag, sir."
+    last = recs[-1]
+    correction = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "target_timestamp": last.get("timestamp"),
+        "target_request": last.get("raw_request", ""),
+        "outcome": OUTCOME_INCORRECT,
+        "reason": str(reason or ""),
+    }
+    try:
+        log_dir().mkdir(parents=True, exist_ok=True)
+        with corrections_file().open("a", encoding="utf-8") as f:   # append-only
+            f.write(json.dumps(correction, ensure_ascii=False) + "\n")
+    except OSError as e:
+        raise registry.ToolError(f"couldn't write the correction: {e}") from e
+    req = (last.get("raw_request") or "").strip()
+    tail = f" — '{req[:60]}'" if req else ""
+    return f"Noted, sir — I've flagged my last decision as wrong{tail}."
+
+
 # LOCAL, ungated, append-only. NOT a gated tool; never targets a gated action.
+registry.register("dispatch_log_flag_last", flag_last,
+                  description="Mark the most recent dispatch decision as incorrect "
+                              "(local, append-only correction).")
 registry.register("dispatch_log_append", dispatch_log_append,
                   description="Append a structured routing record to the "
                               "gitignored vault dispatch log (local, append-only).")
