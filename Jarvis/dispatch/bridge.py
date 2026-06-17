@@ -29,6 +29,7 @@ from typing import Callable
 from tools import registry
 from dispatch import log as dispatch_log
 from dispatch import router
+from dispatch import honesty
 from dispatch.model_config import MODEL_ID
 
 _LAUNCH_TOOL = "app_open"
@@ -47,14 +48,16 @@ def handle(user_text: str, fallback: Callable[[str], str]) -> str:
         pass                                   # never let logging break a turn
 
     # 2) Deterministic launch backstop (no model call) -> app_open, logged.
+    #    The outcome is reported TRUTHFULLY: success, an honest "couldn't
+    #    confirm", or a plain failure. A launch FAILURE is spoken as a failure
+    #    (and trips the loop's ask-and-learn) — it is NOT handed to the model,
+    #    which is where confident false successes get fabricated.
     try:
         target = router._launch_target(text)
         if target and registry.get(_LAUNCH_TOOL) is not None:
             router.route(text)                 # logs the launch decision (no model call)
-            try:
-                return str(registry.run(_LAUNCH_TOOL, target))   # ungated, in _SAFE_TOOLS
-            except registry.ToolError:
-                pass                            # couldn't launch -> let the brain try
+            outcome = honesty.run_tool_honestly(_LAUNCH_TOOL, target)  # ungated
+            return outcome.message
     except Exception:
         pass
 

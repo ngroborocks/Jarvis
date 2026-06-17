@@ -66,39 +66,44 @@ def test_other_requests_decline_to_fallback_and_log():
     print("ok  non-launch -> existing brain handles it; hand-off logged")
 
 
-def test_app_open_failure_falls_back():
+def test_app_open_failure_spoken_honestly_not_fallback():
+    # Task 1: a launch FAILURE is now reported truthfully, NOT handed to the
+    # model (which is where confident false successes get fabricated).
     _temp_vault()
     bootstrap.register_all()
 
     def _boom(name):
-        raise registry.ToolError("no such app")
+        raise registry.ToolError(
+            "I couldn't find an app called 'nonexistentapp' installed on this machine, sir.")
     registry.register("app_open", _boom)
     fb = []
     out = bridge.handle("launch nonexistentapp",
-                        lambda t: fb.append(t) or "let me try that another way")
-    assert fb == ["launch nonexistentapp"], "a failed launch must fall back"
-    assert out == "let me try that another way"
-    print("ok  app_open failure -> falls back to the existing brain")
+                        lambda t: fb.append(t) or "FALLBACK")
+    assert "couldn't find an app" in out and fb == [], \
+        "a failed launch must be spoken honestly, not handed to the model"
+    print("ok  app_open failure -> spoken honestly, model not consulted")
 
 
 def test_bridge_never_runs_a_gated_tool():
-    # The only tools the bridge can invoke are app_open + the local log/flag
-    # writers — all ungated. Prove app_open is ungated and nothing gated is named.
+    # The bridge runs the launch via honesty.run_tool_honestly, which never
+    # forwards allow_gated, so it can only ever run the ungated app_open.
     bootstrap.register_all()
     assert registry.get("app_open").gated is False
     import inspect
     src = inspect.getsource(bridge.handle)
     assert "allow_gated" not in src
-    # The only registry.run target in the bridge is the launch tool.
-    assert src.count("registry.run") == 1 and "_LAUNCH_TOOL" in src
-    print("ok  bridge only runs the ungated app_open; never a gated action")
+    assert "run_tool_honestly" in src and "_LAUNCH_TOOL" in src
+    # The honesty wrapper strips allow_gated, so a gated tool can't be reached.
+    from dispatch import honesty
+    assert "allow_gated" in inspect.getsource(honesty.run_tool_honestly)  # it pops it
+    print("ok  bridge launches via the honesty wrapper; never a gated action")
 
 
 _TESTS = [
     test_open_x_executes_app_open_not_fallback,
     test_that_was_wrong_flags_last_and_skips_fallback,
     test_other_requests_decline_to_fallback_and_log,
-    test_app_open_failure_falls_back,
+    test_app_open_failure_spoken_honestly_not_fallback,
     test_bridge_never_runs_a_gated_tool,
 ]
 

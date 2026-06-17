@@ -304,25 +304,22 @@ def _app_open(name: str) -> str:
 
     cmd = _resolve_app(q)
     if cmd is None:
-        # Not an installed app: find the real website rather than guessing a
-        # domain (https://<name> guesses land on parked/squatter pages).
+        # Not a resolvable installed app. Try the REAL website for the name; if
+        # that fails too, FAIL HONESTLY. We never fake success with a blind
+        # `start "<name>"` (which "succeeds" even when nothing is installed) —
+        # that was the source of "Opening X, sir." for apps that don't exist.
         url = _site_lookup(q)
         if url:
             webbrowser.open_new_tab(url)
-            return f"Opening {q}, sir."
-        if " " not in q:
-            # single token might be a Store app the shell can resolve
-            check_command_safety(q)
-            try:
-                subprocess.Popen(f'start "" "{q}"', shell=True)
-                return f"Trying to open {q}, sir."
-            except OSError as e:
-                raise registry.ToolError(f"couldn't open {q!r}: {e}") from e
+            return f"Opening the {q} website, sir."
         raise registry.ToolError(
-            f"I couldn't find an app or site called {q!r}")
+            f"I couldn't find an app called {q!r} installed on this machine, sir.")
     check_command_safety(cmd)
+    # Only reachable when _resolve_app found a REAL target (a path that exists,
+    # an exe on PATH, or an App Paths entry) — so the launch claim is truthful.
+    shell_launch = cmd.startswith("start ")
     try:
-        if cmd.startswith("start "):
+        if shell_launch:
             subprocess.Popen(cmd, shell=True)
         elif os.path.exists(cmd):                 # full path, spaces and all
             subprocess.Popen([cmd], close_fds=True)
@@ -330,7 +327,12 @@ def _app_open(name: str) -> str:
             import shlex
             subprocess.Popen(shlex.split(cmd, posix=False), close_fds=True)
     except OSError as e:
-        raise registry.ToolError(f"couldn't open {q!r}: {e}") from e
+        raise registry.ToolError(f"I couldn't open {q!r}, sir: {e}") from e
+    # A `start ...` shell launch always "succeeds" at the Popen level regardless
+    # of whether the target exists, so it is UNVERIFIABLE — say so honestly
+    # rather than claiming a confident success.
+    if shell_launch:
+        return f"I tried to open {q}, sir, though I couldn't confirm it opened."
     return f"Opening {q}, sir."
 
 
