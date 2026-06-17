@@ -277,6 +277,16 @@ def _resolve_app(name: str) -> str | None:
     found = _app_paths_lookup(key.replace(" ", ""))
     if found:
         return found
+    # Installed-apps index (Task 2): fuzzy-match the spoken name to a REAL .exe
+    # discovered from Start Menu shortcuts + the registry. Confident match only;
+    # otherwise None, so app_open fails honestly instead of guessing.
+    try:
+        from tools import appindex
+        hit = appindex.resolve(name)
+        if hit and os.path.exists(hit[0]):
+            return hit[0]
+    except Exception:
+        pass
     return None
 
 

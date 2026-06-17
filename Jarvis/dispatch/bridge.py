@@ -34,6 +34,19 @@ from dispatch.model_config import MODEL_ID
 
 _LAUNCH_TOOL = "app_open"
 
+# Known special cases route to their dedicated, already-working launcher instead
+# of generic app_open (Task 2). e.g. "open/launch Valorant" -> launch_valorant
+# (via the Riot Client; never injects input — rule #2).
+_SPECIAL_LAUNCH = {"valorant": "launch_valorant"}
+
+
+def _special_launch_tool(target: str):
+    t = (target or "").lower()
+    for kw, tool in _SPECIAL_LAUNCH.items():
+        if kw in t and registry.get(tool) is not None:
+            return tool
+    return None
+
 
 def handle(user_text: str, fallback: Callable[[str], str]) -> str:
     """Route one brain-lane turn through the dispatcher; `fallback` is the
@@ -54,10 +67,15 @@ def handle(user_text: str, fallback: Callable[[str], str]) -> str:
     #    which is where confident false successes get fabricated.
     try:
         target = router._launch_target(text)
-        if target and registry.get(_LAUNCH_TOOL) is not None:
-            router.route(text)                 # logs the launch decision (no model call)
-            outcome = honesty.run_tool_honestly(_LAUNCH_TOOL, target)  # ungated
-            return outcome.message
+        if target:
+            special = _special_launch_tool(target)   # e.g. valorant -> launch_valorant
+            if special:
+                router.route(text)
+                return honesty.run_tool_honestly(special).message
+            if registry.get(_LAUNCH_TOOL) is not None:
+                router.route(text)             # logs the launch decision (no model call)
+                outcome = honesty.run_tool_honestly(_LAUNCH_TOOL, target)  # ungated
+                return outcome.message
     except Exception:
         pass
 
