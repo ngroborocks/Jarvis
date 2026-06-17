@@ -49,6 +49,7 @@ def test_app_open_real_target_is_truthful_success():
     # it, so rule #8 would refuse — a good sign the guard works).
     real = os.environ.get("COMSPEC", r"C:\Windows\System32\cmd.exe")
     desk._resolve_app = lambda q: real
+    desk._verify_launched = lambda cmd: None        # verification unavailable here
     launched = []
     desk.subprocess.Popen = lambda *a, **k: launched.append(a) or None
     out = desk._app_open("the prompt")

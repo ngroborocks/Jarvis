@@ -290,6 +290,42 @@ def _resolve_app(name: str) -> str | None:
     return None
 
 
+def _verify_launched(cmd: str):
+    """Best-effort post-launch verification (Task 3): did a process for `cmd`
+    actually appear shortly after we started it? Returns True/False, or None when
+    verification is unavailable/disabled — the caller then falls back to Task-1
+    honest reporting rather than upgrading to a confident success. Bounded by a
+    short timeout so it never stalls a turn. Only ever DOWNGRADES a claim; a real
+    launch (resolved target + successful Popen) is never reported as a failure.
+
+    NOTE: this is process-based verification, appropriate for "did the app
+    launch". The broader screen/vision VERIFY step (qwen2.5vl) for arbitrary
+    on-screen results is unwired and intentionally left — see BUILD_REPORT."""
+    if os.getenv("JARVIS_LAUNCH_VERIFY", "on").strip().lower() in (
+            "off", "0", "no", "false"):
+        return None
+    target = cmd if os.path.exists(cmd) else cmd.split()[0]
+    base = os.path.splitext(os.path.basename(target))[0].lower()
+    if not base:
+        return None
+    try:
+        import time
+        import psutil
+    except Exception:
+        return None
+    deadline = time.time() + float(os.getenv("JARVIS_LAUNCH_VERIFY_TIMEOUT", "1.5"))
+    while time.time() < deadline:
+        for p in psutil.process_iter(["name"]):
+            try:
+                pn = os.path.splitext(p.info["name"] or "")[0].lower()
+                if pn == base or (len(base) >= 4 and base in pn):
+                    return True
+            except Exception:
+                continue
+        time.sleep(0.3)
+    return False
+
+
 def _app_open(name: str) -> str:
     """Open an app by friendly name, a website by name, or a raw URL."""
     if not name or not name.strip():
@@ -343,6 +379,10 @@ def _app_open(name: str) -> str:
     # rather than claiming a confident success.
     if shell_launch:
         return f"I tried to open {q}, sir, though I couldn't confirm it opened."
+    # Task 3: where verification is available, the success claim depends on it;
+    # where it isn't (None), fall back to the honest "we launched a real target".
+    if _verify_launched(cmd) is False:
+        return f"I started {q}, sir, but couldn't confirm its window opened."
     return f"Opening {q}, sir."
 
 
