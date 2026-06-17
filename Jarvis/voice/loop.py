@@ -259,11 +259,31 @@ _SC_CLICK_RE = re.compile(
 _SC_KEYS = ("enter", "return", "tab", "escape", "esc", "space", "spacebar",
             "up", "down", "left", "right", "page up", "page down", "home",
             "end", "backspace", "delete")
+# A leading "use the cursor/mouse to|and|, ..." preamble — stripped so the real
+# screen action underneath ("use the cursor, click the library button") still
+# routes LOCALLY instead of leaking to the cloud smart lane.
+_SC_CURSOR_PREAMBLE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?"
+    r"(?:use|using|with|move|grab|take|control)\s+(?:the\s+|your\s+|my\s+)?"
+    r"(?:cursor|mouse|pointer|trackpad)\b\s*(?:to|and|,|then)?\s*", re.I)
+# "type X" at the current focus (the "type X into Y" form is the inject_type lane).
+_SC_TYPE_RE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?"
+    r"type\s+(?P<txt>.+)$", re.I)
 
 
 def _screen_control_intent(text: str) -> tuple[str, str] | None:
-    """('screen_click'|'screen_press'|'screen_scroll', arg) or None."""
+    """('screen_click'|'screen_press'|'screen_scroll'|'screen_type', arg) or None.
+
+    Screen / cursor / desktop CONTROL stays LOCAL — these route to the on-screen
+    tools, NEVER the cloud smart lane (which has no screen access). A leading
+    "use the cursor/mouse to ..." preamble is stripped first."""
     t = _SC_WAKE_RE.sub("", text.strip()).rstrip(".!? ")
+    while True:                                   # strip one or more cursor preambles
+        stripped = _SC_CURSOR_PREAMBLE.sub("", t).strip()
+        if stripped == t:
+            break
+        t = stripped
     low = t.lower()
     if low.startswith("scroll"):
         d = "up" if "up" in low else "down"
@@ -274,6 +294,9 @@ def _screen_control_intent(text: str) -> tuple[str, str] | None:
         if target.lower() in _SC_KEYS:
             return ("screen_press", target.lower())
         return ("screen_click", target)
+    mt = _SC_TYPE_RE.match(t)            # "type X" (not "type X into Y")
+    if mt and not re.search(r"\b(in|into)\b", mt.group("txt"), re.I):
+        return ("screen_type", mt.group("txt").strip().rstrip(".!? "))
     return None
 
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
