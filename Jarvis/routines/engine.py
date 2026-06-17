@@ -161,26 +161,60 @@ def _match(text: str) -> tuple[str, dict] | None:
     return None
 
 
-def _run_actions(routine: dict) -> str:
+def _run_actions(routine: dict) -> str | None:
     """
-    Execute a routine's actions in order. Returns the combined text to speak.
+    Execute a routine's actions in order and return an HONEST spoken reply.
 
-    "say" actions contribute their text to the spoken reply (which the voice loop
-    speaks via its mic-muting _say — rule #5 — rather than speaking here). Other
-    tools (browser/obs/launch — 3B/3C) run for their side effects only.
+    Returns None when the routine has NO runnable actions, so the caller falls
+    through to normal dispatch instead of dying silently. Otherwise it ALWAYS
+    returns a non-empty string — never "" — so a routine turn can never produce a
+    silent reply:
+      - "say" actions contribute their text;
+      - other tools (browser/obs/launch) contribute their own spoken return
+        value (e.g. app_open's "Opening X" / launch's honest result) — previously
+        these returns were discarded, which is why a launch_valorant-only routine
+        spoke nothing;
+      - a tool that errors is reported HONESTLY (tool-honesty rules), not
+        swallowed to a console print;
+      - actions that ran but produced no text get a plain "Done, sir."
+    The loop still speaks the returned text via its mic-muting _say (rule #5).
     """
+    actions = [a for a in routine.get("actions", []) if a.get("tool")]
+    if not actions:
+        return None                              # nothing runnable -> fall through
+
     spoken: list[str] = []
-    for action in routine.get("actions", []):
-        tool = action.get("tool", "")
+    ran = 0
+    failures: list[str] = []
+    for action in actions:
+        tool = action["tool"]
         args = dict(action.get("args", {}))
         try:
             if tool == "say":
-                spoken.append(registry.run("say", args.get("text", "")))
+                spoken.append(str(registry.run("say", args.get("text", ""))))
             else:
-                registry.run(tool, **args)
+                # Pass args POSITIONALLY (as the voice loop does everywhere):
+                # registry.run's first param is `name`, so run(tool, **{"name":..})
+                # — e.g. obs_scene — would collide ("multiple values for 'name'").
+                result = registry.run(tool, *args.values())
+                if result:
+                    spoken.append(str(result))   # honour the tool's spoken result
+            ran += 1
         except registry.ToolError as e:
-            print(f"[routine] action failed: {e}")
-    return " ".join(s for s in spoken if s).strip()
+            failures.append(str(e))
+        except Exception as e:                   # a tool bug must not kill the turn
+            failures.append(f"{type(e).__name__}: {e}")
+
+    msg = " ".join(s for s in spoken if s).strip()
+    if failures:                                 # report failure honestly, never silent
+        prefix = (msg + " ") if msg else ""
+        return (prefix + "I couldn't finish that, sir: "
+                + "; ".join(failures)).strip()
+    if msg:
+        return msg
+    if ran:
+        return "Done, sir."                      # ran with no spoken output -> confirm
+    return None
 
 
 def handle(text: str) -> str | None:
@@ -199,6 +233,12 @@ def handle(text: str) -> str | None:
     matched = _match(text)
     if matched is not None:
         _name, routine = matched
-        return _run_actions(routine)        # str (possibly "") = handled
+        reply = _run_actions(routine)
+        if reply:                           # non-empty honest reply -> handled
+            return reply
+        # Matched a routine with no runnable actions: do NOT swallow the command.
+        # Fall through so plain commands like "launch Valorant" still reach the
+        # normal dispatch / dedicated tool instead of dying silently.
+        return None
 
     return None
