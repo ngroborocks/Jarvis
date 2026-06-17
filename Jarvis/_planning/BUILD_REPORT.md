@@ -155,3 +155,126 @@ memory: working-memory budget (summarize to vault/raw or truncate)
 vault: wire dispatch write-back + fast-lane read tools
 vault: tier-three memory module + dir tree + FORGET guard
 ```
+
+---
+
+# Build Report — Tool Honesty (`feat/tool-honesty`, off `feat/brain-dispatch`)
+
+Fixes two live-session root problems: tools reporting SUCCESS when they FAILED,
+and app resolution failing to find real installed apps. Fix the tools + the
+truthfulness, not the model. All work is additive in `tools/` + `dispatch/` +
+`tests/`; no protected file touched.
+
+## Commit log (this branch)
+
+```
+628411d fix(dispatch): unique dispatch_log timestamps so miss-flag marks the right record
+c2b48a1 feat(honesty): truthful app_open + dispatch honesty wrapper (Task 1)
+4e402a1 feat(appindex): real installed-apps resolution (Task 2)
+682bab1 feat(verify): process-based launch verification feeding honest reporting (Task 3)
+8f31069 feat(suggest): honest fallback + optional gated 'did you mean?' (Task 4)
+```
+
+## Task 1 — Truthful tool outcomes
+- `app_open` no longer fakes success. The blind `start "<name>"` fallback (which
+  "succeeded" even when nothing was installed) is **removed**. `app_open` only
+  claims "Opening X" when `_resolve_app` returned a **real** target (a path that
+  exists / an exe on PATH / an App Paths entry). An unresolved name now **fails
+  honestly** ("I couldn't find an app called X installed on this machine, sir.");
+  a site fallback says "the X **website**" rather than implying the app launched;
+  a `start ...` shell launch (unverifiable) says "I tried … but **couldn't
+  confirm** it opened."
+- `dispatch/honesty.py` classifies a tool run as success / unconfirmed / failure
+  and **never forwards `allow_gated`** (so it can't reach a gated tool). The
+  bridge's launch path speaks the **real** outcome — a failure is reported plainly
+  (and trips the loop's ask-and-learn), **never handed to the model** where false
+  successes get fabricated.
+
+## Task 2 — Real app resolution
+- `tools/appindex.py` builds a friendly-name → real-exe index from **Start Menu
+  `.lnk` shortcuts** (resolved via the shell) + **registry uninstall keys**
+  (+ existing App Paths), cached and refreshable. Fuzzy match with app-name
+  stopwords so the **brand token wins**.
+- **Live verification (read-only scan):** 185 apps indexed; `riot` / `riot
+  client` / `riot games launcher` → `RiotClientServices.exe`, `obs` → `obs64.exe`,
+  `discord`, `chrome` all resolve; `frobnicator` → no match (honest fail). (Early
+  bug found + fixed: "riot games launcher" first matched "epic games launcher" on
+  the shared "games/launcher" tokens — stopwords fixed it.)
+- `desktop._resolve_app` falls through to the index; the bridge routes
+  "open/launch **Valorant**" → `launch_valorant` (existing tool), not generic
+  `app_open`. Unresolved names fail honestly → the existing **ask-and-learn**
+  remembers a user-confirmed mapping.
+
+## Task 3 — Verification-loop diagnosis + minimal fix
+
+**Diagnosis: the screen/vision VERIFY step is UNWIRED, not broken.**
+`tools/screen._screen_describe` runs the **local qwen2.5vl via Ollama** first
+(Gemini fallback) and already degrades honestly when vision is down — so the
+vision model is *available* on the 5090; this is not a model-load problem. The
+real cause is that `screen_describe` is **only ever called by the explicit "look
+at my screen" voice trigger** (`voice/loop.py:877`). **Nothing captures a
+before/after screenshot around an action and compares it** — the Computer-Control-
+Loop perceive→reason→act→**VERIFY** step described in CLAUDE.md is simply not
+implemented anywhere in the runtime. That is **deeper than a wiring tweak** (no
+capture, no compare, no integration point exist), so per instruction it is
+**documented and left, not hacked** into a half-version.
+
+**Minimal in-scope fix:** app launches now verify via **process appearance**
+(`desktop._verify_launched`, psutil, bounded ~1.5 s, `JARVIS_LAUNCH_VERIFY`
+toggle) — the right verification for "did the app launch". The success claim
+**depends on it where available** (process appears → "Opening"; none → "I started
+X but couldn't confirm its window opened"); where unavailable it falls back to
+Task-1 honest reporting. Verification only **downgrades** — a real launch is never
+reported as a failure, and a failure is never upgraded.
+
+## Task 4 — Honest "not sure" fallback (bounded)
+- A failed launch reports a **fixed honest template** and **never fabricates** an
+  app name. Tested explicitly (no invented "QSearch Online"-style names).
+- `dispatch/app_suggest.py` (OPTIONAL, **OFF by default** via `JARVIS_APP_SUGGEST`):
+  on a local-resolution failure it MAY consult the **gated** `web_search`
+  (explicit `allow_gated` call, **logged** to the dispatch_log) to **suggest** the
+  likely real app as a confirmation prompt. It returns **text only** — there is no
+  launch path, so a web guess can **never be auto-run** without the user
+  confirming. Default-off means no surprise network call.
+
+## CHECK RESULTS
+1. `git diff main..HEAD -- killswitch.py brain/ llm.py` → **EMPTY**. ✅
+2. **No env/pip/torch changes.** ✅ Branch touches only `tools/`, `dispatch/`,
+   `tests/` (+ `.env.example` doc on the parent branch). No `requirements.txt`,
+   no torch, no pip; `.env` is gitignored and untouched by this branch.
+3. **Failed `app_open` → failure; unverifiable → "couldn't confirm"; no false
+   success.** ✅ `tests.test_tool_honesty` 7/7, `tests.test_verification` 5/5.
+4. **Index resolves known apps; unknown fail; Valorant → launch_valorant.** ✅
+   `tests.test_appindex` 5/5 (+ live 185-app scan).
+5. **Verification diagnosis documented (above); minimal process-based fix applied;
+   vision VERIFY flagged as unbuilt (deeper than wiring), not hacked.** ✅
+6. **web_search fallback only suggests, never auto-launches; stays gated + out of
+   every _SAFE_TOOLS set.** ✅ `tests.test_app_suggest` 5/5.
+7. **DEFERRED tier unbuilt.** ✅ None of shell/process-kill/file-delete/backup/
+   messaging/booking/smart-home/invoicing/subscription/timers/training present.
+
+Full suite green: test_tool_honesty 7, test_appindex 5, test_verification 5,
+test_app_suggest 5, test_dispatch_bridge 5, test_dispatch_router 10,
+test_dispatch_missflag 6, test_dispatch_log 6, test_model_config 7, test_skills 5,
+test_vault 8.
+
+## Sample truthful outcomes
+```
+open OBS            -> "Opening OBS, sir."                         (resolved real exe + verified)
+open notarealapp    -> "I couldn't find an app called 'notarealapp' installed on this machine, sir."
+open settings       -> "I tried to open settings, sir, though I couldn't confirm it opened."  (start: unverifiable)
+launch Valorant     -> routed to launch_valorant (Riot Client); honest fail if the path is misconfigured
+open <unresolved>   -> honest failure (+ optional gated 'did you mean?' suggestion when JARVIS_APP_SUGGEST=1)
+```
+
+## Hard stops hit
+**None.** No change touched `killswitch.py` / `brain/` / `llm.py` or kill-switch
+routing; no env/pip/torch change; no deferred-tier work; no tool un-gated and
+nothing gated added to `_SAFE_TOOLS` (the optional suggestion makes a deliberate,
+opt-in, logged `allow_gated` call — web_search stays gated and excluded from the
+safe sets); no file outside this branch's own work overwritten.
+
+## New env knobs (all optional, safe defaults)
+- `JARVIS_LAUNCH_VERIFY` (default **on**) + `JARVIS_LAUNCH_VERIFY_TIMEOUT`
+  (default 1.5 s) — process-based launch verification.
+- `JARVIS_APP_SUGGEST` (default **off**) — gated "did you mean?" suggestion.
