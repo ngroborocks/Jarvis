@@ -915,8 +915,14 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         # Brain Routing v2: the local model gets the safe tool
                         # registry — it acts on natural phrasing the keyword
                         # fast-path above didn't catch, or just chats.
+                        # feat/brain-dispatch: route the brain-lane turn through
+                        # the dispatcher (logs every decision, handles the
+                        # deterministic "open X" launch backstop + the "that was
+                        # wrong" miss-flag) and decline to agent.respond for the
+                        # rest. Kill-switch/wake/STT/TTS paths are untouched.
                         from brain import agent
-                        reply = agent.respond(user_text)
+                        from dispatch import bridge
+                        reply = bridge.handle(user_text, agent.respond)
                     else:
                         brain_lane = "chat"
                         reply = llm.think(user_text)
