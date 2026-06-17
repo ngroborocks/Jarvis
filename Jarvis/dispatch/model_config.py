@@ -42,10 +42,20 @@ class ModelSpec:
     kv_cache_headroom_mb: int       # left free for the KV cache as context grows
     reserved_user_mb: int           # kept free for the user's other GPU use
     context_tokens: int             # num_ctx — bounds KV-cache size
+    default_thinking: bool = False  # qwen3 thinking mode OFF by default (fast
+                                    # routing/chat); the dispatcher flips it ON
+                                    # per-request only for complex reasoning.
 
     def ollama_options(self) -> dict:
         """Per-request Ollama options that bound context (and thus KV cache)."""
         return {"num_ctx": self.context_tokens}
+
+    def resolve_thinking(self, request_thinking: bool | None) -> bool:
+        """Per-request thinking decision: explicit request wins, else the
+        config default (False). The router passes the result as ollama.chat's
+        `think=` arg; qwen3 also honours a `/no_think` system directive as a
+        version-independent fallback (see router._ollama_chat)."""
+        return self.default_thinking if request_thinking is None else bool(request_thinking)
 
     def env_for_daemon(self) -> dict:
         """Env to set BEFORE `ollama serve` so the daemon lands on this card and
@@ -70,15 +80,19 @@ class SupportSpec:
 
 # --- THE SWAPPABLE BLOCK -----------------------------------------------------
 # Change MAIN_BRAIN.model (or set OLLAMA_MODEL) to move to a bigger model later;
-# nothing else needs editing. Default is a 14B-class instruct model at 4-bit.
+# nothing else needs editing. Default: qwen3:14b (Ollama serves it 4-bit/Q4_K_M)
+# with THINKING OFF — fast, no reasoning preamble for routing and simple chat.
+# The dispatcher turns thinking ON per-request only for complex smart-lane work.
 MAIN_BRAIN = ModelSpec(
-    model=os.getenv("OLLAMA_MODEL", "qwen2.5:14b-instruct-q4_K_M"),
+    model=os.getenv("OLLAMA_MODEL", "qwen3:14b"),
     quantization=os.getenv("JARVIS_MAIN_QUANT", "q4_K_M"),
     cuda_device=int(os.getenv("JARVIS_MAIN_DEVICE", "0")),          # 5090
     vram_budget_mb=int(os.getenv("JARVIS_MAIN_VRAM_MB", "20000")),  # ~20 GB cap
     kv_cache_headroom_mb=int(os.getenv("JARVIS_MAIN_KV_MB", "6000")),
     reserved_user_mb=int(os.getenv("JARVIS_MAIN_RESERVED_MB", "4000")),
     context_tokens=int(os.getenv("JARVIS_MAIN_CTX", "8192")),
+    default_thinking=os.getenv("JARVIS_MAIN_THINKING", "0").strip().lower()
+    in ("1", "on", "true", "yes"),                                  # default OFF
 )
 
 # Support models on the 4070 Ti (device 1).
@@ -118,6 +132,7 @@ def summary() -> dict:
             "kv_cache_headroom_mb": MAIN_BRAIN.kv_cache_headroom_mb,
             "reserved_user_mb": MAIN_BRAIN.reserved_user_mb,
             "context_tokens": MAIN_BRAIN.context_tokens,
+            "default_thinking": MAIN_BRAIN.default_thinking,
         },
         "support": {k: {"model": s.model, "kind": s.kind,
                         "cuda_device": s.cuda_device, "enabled": s.enabled}

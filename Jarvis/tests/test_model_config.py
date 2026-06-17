@@ -23,10 +23,19 @@ importlib.reload(mc)
 
 def test_main_brain_placement_and_quant():
     assert mc.MAIN_BRAIN.cuda_device == 0, "main brain must be on device 0 (5090)"
-    assert "14b" in mc.MAIN_BRAIN.model.lower(), "main brain should be 14B-class"
-    assert mc.MAIN_BRAIN.quantization == "q4_K_M"          # 4-bit
-    assert "q4" in mc.MAIN_BRAIN.model.lower()             # 4-bit build tag
-    print("ok  main brain: 14B-class, 4-bit, device 0")
+    assert mc.MAIN_BRAIN.model.lower() == "qwen3:14b", "main brain must be qwen3:14b"
+    assert mc.MAIN_BRAIN.quantization == "q4_K_M"          # Ollama serves it 4-bit
+    print("ok  main brain: qwen3:14b @ q4_K_M, device 0")
+
+
+def test_thinking_off_by_default_with_per_request_flag():
+    assert mc.MAIN_BRAIN.default_thinking is False, "thinking must default OFF"
+    # Per-request flag: explicit wins, else the (OFF) default.
+    assert mc.MAIN_BRAIN.resolve_thinking(None) is False
+    assert mc.MAIN_BRAIN.resolve_thinking(True) is True
+    assert mc.MAIN_BRAIN.resolve_thinking(False) is False
+    assert mc.summary()["main_brain"]["default_thinking"] is False
+    print("ok  thinking OFF by default; per-request flag overrides")
 
 
 def test_vram_cap_leaves_headroom():
@@ -80,6 +89,7 @@ def test_summary_shape():
 
 _TESTS = [
     test_main_brain_placement_and_quant,
+    test_thinking_off_by_default_with_per_request_flag,
     test_vram_cap_leaves_headroom,
     test_support_models_on_device_1,
     test_router_stub_off_and_not_trained,
