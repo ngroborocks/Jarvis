@@ -278,3 +278,96 @@ safe sets); no file outside this branch's own work overwritten.
 - `JARVIS_LAUNCH_VERIFY` (default **on**) + `JARVIS_LAUNCH_VERIFY_TIMEOUT`
   (default 1.5 s) — process-based launch verification.
 - `JARVIS_APP_SUGGEST` (default **off**) — gated "did you mean?" suggestion.
+
+---
+
+# Build Report — Routing Fixes (`feat/routing-fixes`, off `feat/screen-routing`)
+
+Four live-test issues, in priority order. All fixes additive in non-protected
+files (`routines/`, `voice/loop.py`, `voice/tts.py`, `ui/`, `tests/`).
+
+## Commit log (this branch)
+```
+cb2c46c fix(routines): routine lane never returns empty; honest results, fall-through
+8d1a483 fix(routing): explicit-trigger-only search + honest account fallback
+28346f3 fix(tts): edge neural voice no longer crashes on a running event loop
+8e6cc9b fix(ui): robust state_bus.read() + clean overlay exit on interrupt
+```
+
+## lane=routine DIAGNOSIS (Task 1)
+"Jarvis, launch Valorant" hit the seeded `valorant` routine (trigger
+"launch valorant", action `launch_valorant`) and returned an EMPTY reply. Two
+bugs in `routines/engine._run_actions`:
+1. It only collected spoken text from `"say"` actions and **discarded every
+   non-`say` tool's return value**, and it **swallowed `ToolError` to a console
+   print**. So a routine whose only action is a side-effect tool (launch_valorant)
+   always returned `""`; the loop treats `"" is not None` as "handled" and speaks
+   nothing — tool fired (or failed) but the user got silence, no error.
+2. Non-`say` tools were invoked as `registry.run(tool, **args)`, which **collides
+   with `registry.run`'s own `name` parameter** (e.g. `obs_scene` whose arg is
+   "name") → "multiple values for 'name'" → always raised (then swallowed).
+
+Fix: `_run_actions` honours each tool's spoken return, reports failures HONESTLY
+(never swallowed), confirms side-effect-only actions with "Done, sir.", invokes
+tools POSITIONALLY (no `name` collision), and returns **None** when a routine has
+no runnable actions so the command FALLS THROUGH to normal dispatch instead of
+dying silently. It can never return `""`. `handle()` falls through on an
+empty/no-op match.
+
+## Task 2 — Explicit-trigger-only search
+- Broadened explicit web-search triggers so bare "search X", "deep search X",
+  "search for X", "look up X" reach the explicit search path (longest-prefix
+  first; file-search phrasings excluded and kept in the file lane).
+- "use account X" / "sign in with Y" / "log into Z" now get an HONEST capability
+  reply ("I can't sign into accounts, sir") via a deterministic fast-path in the
+  `is_special` guard, handled BEFORE the brain — so they never leak to the
+  Gemini/cloud lane (the reported bug). web_search stays gated, out of `_SAFE_TOOLS`.
+- **Flagged residual (protected, NOT touched):** the only remaining AUTO
+  cloud-search escalation is `brain/agent._wants_smart_lane`, which sends long
+  (≥9-word) complex non-action requests to the cloud without an explicit trigger.
+  It does NOT fire for any Task-2 case (all short). Tightening it further requires
+  editing the protected `brain/agent.py`, so it is surfaced for sign-off rather
+  than edited or hacked around from outside the module.
+
+## Task 3 — Edge TTS async crash
+`voice/tts.py` called `asyncio.run(_edge_fetch(...))`, which raises "asyncio.run()
+cannot be called from a running event loop" whenever a loop is already active —
+forcing the Kokoro fallback every call. New `_run_edge_fetch` runs the coroutine
+on a dedicated worker thread when a loop is already running, else takes the direct
+path. Kokoro stays the offline fallback; STT and GPU assignment untouched.
+
+## Task 4 — UI overlay state read crash
+`ui/state_bus.read()` already caught `Exception` (missing/locked/partial → default)
+but returned the empty idle default and the crash was a `KeyboardInterrupt`
+(BaseException) landing in `open()`. Fix: read() caches the last good read and
+returns LAST-KNOWN state on any file error (no flicker); a deliberate
+KeyboardInterrupt is left to propagate, and the overlay run loop now guards the
+per-frame read and breaks cleanly on it — Ctrl+C quits without a traceback.
+Minimal, no UI redesign.
+
+## CHECK RESULTS
+1. `git diff main..HEAD -- killswitch.py brain/ llm.py` → **EMPTY**. ✅
+2. **No env/pip/torch changes.** ✅ Branch touches only routines/voice/ui/tests;
+   no requirements.txt, no torch, no pip; `.env` untouched.
+3. **Routine lane never returns empty; "launch Valorant" triggers the launch (or
+   fails honestly).** ✅ `tests.test_routine_lane` 7/7.
+4. **Search fires ONLY on explicit triggers; non-search never escalates to cloud
+   search.** ✅ `tests.test_search_explicit` 6/6 (use account / launch / click →
+   never search; explicit search → search). Protected auto-escalator flagged above.
+5. **Edge TTS no longer throws the asyncio running-loop error.** ✅
+   `tests.test_tts_async` 3/3 (incl. inside-a-running-loop).
+6. **UI overlay survives a missing/locked/partial state file without crashing.**
+   ✅ `tests.test_state_bus_read` 5/5.
+7. **DEFERRED tier unbuilt.** ✅ none present.
+
+Full suite green: routine_lane 7, search_explicit 6, tts_async 3, state_bus_read 5,
+plus all prior suites (screen_routing 6, tool_honesty 7, appindex 5, verification 5,
+app_suggest 5, dispatch_bridge 5, dispatch_router 10, dispatch_log 6,
+dispatch_missflag 6, model_config 7, skills 5, vault 8).
+
+## Hard stop hit
+One protected-file pressure SURFACED, not violated: fully guaranteeing "no auto
+cloud-search" (Task 2) would require editing `brain/agent._wants_smart_lane`
+(protected). I did NOT edit it; the Task-2 cases are covered in non-protected
+code and the residual is flagged above for your sign-off. No env/pip/torch change,
+no deferred-tier work, no un-gating, no protected edits.
