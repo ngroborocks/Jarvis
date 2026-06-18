@@ -36,9 +36,14 @@ from tools import registry
 from ui import state_bus
 
 # Explicit web-search triggers (rule #6: gated; only these phrases open the gate).
+# Longest-first so the most specific prefix is stripped. Web search fires ONLY on
+# one of these — there is no implicit/auto escalation here.
 _WEBSEARCH_PREFIXES = (
-    "search the web for", "search online for", "search the internet for",
-    "look up", "google", "web search",
+    "deep search the web for", "deep search the internet for", "deep search for",
+    "deep search", "search the web for", "search online for",
+    "search the internet for", "search the web", "do a web search for",
+    "do a search for", "search for", "search up", "look up", "google",
+    "web search", "search",
 )
 
 # Force a specific AI provider for this query, bypassing the complexity router.
@@ -360,11 +365,16 @@ def _is_dispatch(text: str) -> bool:
 
 
 def _websearch_query(text: str) -> str | None:
-    """Return the search query if `text` is an explicit web-search request, else None."""
+    """Return the search query if `text` is an EXPLICIT web-search request, else
+    None. Explicit-trigger only — there is no implicit escalation. File searches
+    ('search for files about X') own their phrasing and are never web searches."""
     t = text.strip().lower()
-    for pre in _WEBSEARCH_PREFIXES:
-        if t.startswith(pre):
-            return text.strip()[len(pre):].strip(" ,.?")
+    if any(t.startswith(p) for p in _FILE_SEARCH_PREFIXES):
+        return None                              # the file-search lane owns these
+    for pre in _WEBSEARCH_PREFIXES:              # longest-first
+        if t == pre or t.startswith(pre + " "):
+            q = text.strip()[len(pre):].strip(" ,.?")
+            return q or None
     return None
 
 
@@ -374,6 +384,25 @@ def _ai_provider_request(text: str) -> tuple[str, str] | None:
     for pre, provider in _AI_PROVIDER_PREFIXES.items():
         if t.startswith(pre):
             return provider, text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
+# Account / credential requests Jarvis genuinely can't do. These must be answered
+# HONESTLY here (a capability Jarvis lacks) — never leaked to a search/cloud lane
+# that would chatbot at them ("use account neocloup.999" -> Gemini was the bug).
+_ACCOUNT_RE = re.compile(
+    r"^(?:use\s+account\b|use\s+the\s+account\b|switch\s+account\b|"
+    r"switch\s+to\s+account\b|sign\s*in\b|sign\s*into\b|log\s*in\b|"
+    r"log\s*into\b|login\b|use\s+my\s+\w+\s+account\b)", re.I)
+
+
+def _account_request(text: str) -> str | None:
+    """Honest reply for account/sign-in requests (a capability Jarvis lacks)."""
+    t = _WAKE_RE.sub("", text.strip()).strip()
+    if _ACCOUNT_RE.match(t):
+        return ("I can't sign into accounts or use credentials, sir — that's not "
+                "something I'm able to do. Tell me what to do once you're signed "
+                "in and I'll take it from there.")
     return None
 
 
@@ -762,7 +791,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_browser_close = any(t in t_low
                                        for t in _BROWSER_CLOSE_TRIGGERS)
                 desktop_req = _desktop_intent(route_text)
+                account_req = _account_request(route_text)
                 is_special = (_is_dispatch(route_text) or _is_reload(route_text)
+                              or account_req is not None
                               or ai_req is not None or search_query is not None
                               or file_req is not None or handoff_project is not None
                               or is_inbox or is_index_refresh
@@ -781,6 +812,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 routine_reply = None if is_special else routines.handle(user_text)
                 if datetime_reply is not None:
                     reply = datetime_reply
+                elif account_req is not None:
+                    # Capability Jarvis lacks — answer honestly, never search/cloud.
+                    reply = account_req
                 elif is_briefing:
                     from copilot import briefing as copilot_briefing
                     state_bus.event("briefing requested")
