@@ -36,9 +36,10 @@ main
 ```
 
 - Working tree CLEAN (only untracked `.claude/` harness settings — ignore it).
-- **Not pushed anywhere.** No git remote configured yet (origin was mentioned in
-  an older handoff but this stack is local-only). `gh auth login` + create repo +
-  push is an open task.
+- **All four feature branches ARE pushed** to `origin`
+  (`https://github.com/ngroborocks/Jarvis.git`, private; `gh` auth = ngroborocks).
+  `origin/main` == local main (ca8b9e2). Nothing merged to main yet — branches
+  pushed for review/backup only.
 - Each branch has a `_planning/BUILD_REPORT.md` section (appended per batch) with
   full per-task detail + check results. **Read it for specifics.**
 - Every change in the whole stack is ADDITIVE and **never edits the protected
@@ -174,7 +175,7 @@ and the obvious next step (see §7).
    review (`/code-review`) and merge the chain down to `main` in order.
 3. **Decide the flagged `brain/agent` residuals** (§6) — needs Neil's sign-off
    since they're protected-file edits.
-4. **Set up the git remote** — `gh auth login`, create the private repo, push.
+4. (DONE) Branches pushed to `origin`. Open PRs / merge to main when reviewed.
 5. Then resume the product roadmap (CLAUDE.md phases: multi-PC node, VM sandbox).
 
 ## 8. Important context / paths / logins
