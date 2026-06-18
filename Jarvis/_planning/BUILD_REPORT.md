@@ -371,3 +371,88 @@ cloud-search" (Task 2) would require editing `brain/agent._wants_smart_lane`
 (protected). I did NOT edit it; the Task-2 cases are covered in non-protected
 code and the residual is flagged above for your sign-off. No env/pip/torch change,
 no deferred-tier work, no un-gating, no protected edits.
+
+---
+
+# Build Report — Confirm gate + launch/stream (`feat/confirm-and-routines`)
+
+Status: **COMPLETE** — 2 tasks, committed per task, all new tests green, nothing
+merged/pushed. Branch off `feat/routing-fixes` (the integrated, live-tested tip;
+nothing dispatcher-related is merged to `main` yet). Driven by live-test bugs.
+
+## TASK 1 — Confirmation gate held + robust yes/no (SAFETY)
+**Diagnosis.** The gate IS the safety mechanism, and it dropped real
+confirmations. `tools/confirm.resolve` only accepted a yes/no at the START of the
+utterance (`t == y or t.startswith(y + " ")`). So `"please proceed with closing"`,
+`"okay proceed"` and a wake-prefixed `"Hey Jarvis, yes"` matched nothing, the held
+action was discarded (`return None`), and the turn fell through to the brain —
+which had no idea a close was pending and produced the garbled "Since I last
+confirmed…" then lost the thread. Exactly the reported symptom.
+
+**Fix (centralized in `confirm.py`, no `loop.py`/`brain/` change).**
+- Yes/no matched as WHOLE WORDS ANYWHERE via compiled regex (`\bword\b`), so
+  mid-phrase and wake-prefixed confirmations resolve.
+- NEGATIVES WIN over affirmatives — a mixed/unclear reply never runs the
+  destructive action (safe default).
+- A genuinely ambiguous reply RE-ASKS exactly once (keeps the action pending),
+  then drops it and is handled fresh — bounded, never an infinite re-ask loop.
+  This works through the existing loop intercept: a non-None return is spoken and
+  the next turn re-checks `pending()`; a None return drops the action and falls
+  through.
+- TTL expiry unchanged (45 s) so a stale yes can't fire later.
+- Every staging site (window_close in the desktop lane + agent lane, browser
+  close) benefits — the fix is in `resolve`, not the call sites.
+- `tests.test_confirm_gate` (7): affirmatives incl. mid-phrase/wake-prefixed
+  execute; `"please proceed with closing"` executes; negatives cancel; negative
+  wins on mixed; ambiguous re-asks once then drops (no loop); yes-after-re-ask
+  still runs; stale pending expires.
+
+## TASK 2 — launch != stream; Twitch real channel
+**Diagnosis.** The seeded `valorant` routine chained `open_twitch_chat` onto
+`launch_valorant`, so "launch Valorant" also opened Twitch. And the chat URL
+default was the literal placeholder `…/popout/CHANNEL/chat`. The live
+`routines.json` (gitignored) still held the buggy routine, so changing the seed
+alone wouldn't fix the running system.
+
+**Fix.**
+- `_DEFAULTS`: `valorant` = launch ONLY; new `stream-valorant` (trigger "stream
+  valorant") = the `start_stream` chain (game + OBS + Twitch chat).
+- `seed_defaults()` now REPAIRS only the EXACT known-bad signature
+  (`[launch_valorant, open_twitch_chat]`) → launch-only, so a user-customized
+  routine is never clobbered. Runs at supervisor startup; idempotent. The live
+  `routines.json` was also repaired in place so it's correct without waiting.
+- Twitch URL sourced from `JARVIS_TWITCH_CHANNEL` (never hardcoded) via
+  `config.twitch_chat_url()`; a leftover `CHANNEL` override is treated as
+  unconfigured. `open_twitch_chat` FAILS HONESTLY ("no Twitch channel configured,
+  sir") instead of opening a dead placeholder. `.env.example` updated.
+- `tests.test_launch_vs_stream` (6): launch-only; stream chain; launch≠stream
+  match; buggy seed migrated but user edits preserved; honest failure when
+  unconfigured; URL built from channel + placeholder ignored.
+
+## CHECK RESULTS
+1. This branch's two commits touch ONLY `tools/`, `routines/`, `tests/`,
+   `.env.example` — **no `brain/`/`llm.py`/`killswitch.py` edits** (verified
+   `git diff HEAD~2..HEAD`). ✅  (The full `main..HEAD` range still includes the
+   inherited, unmerged routing-fixes dispatcher stack — not this branch's work.)
+2. **No env/pip/torch changes.** ✅ No requirements/torch/pip; `.env` untouched
+   (only `.env.example` doc).
+3. **Confirm gate holds + resolves robustly; no infinite re-ask.** ✅
+   `tests.test_confirm_gate` 7/7.
+4. **launch != stream; Twitch uses real channel, fails honestly if unset; no
+   "CHANNEL" placeholder.** ✅ `tests.test_launch_vs_stream` 6/6.
+5. **Gated tools stay gated & out of `_SAFE_TOOLS`.** ✅ unchanged.
+6. **DEFERRED tier unbuilt; no file delete/move added.** ✅
+7. **No regression** in `test_routine_lane` (7/7). Pre-existing `test_phase3a`
+   failure is ENV-ONLY (asserts no `GEMINI_API_KEY`, but `.env` has one) and is
+   not touched by this branch.
+
+## Not done / flagged
+- The `start_stream` chain's per-step honesty (verify each step before the next)
+  is **TASK 3 of `feat/clicking-and-chains`**, deliberately NOT done here (no new
+  scope). `open_twitch_chat` now fails honestly, which the chain reports as a
+  failed step.
+- Live hardware test still pending (offline-tested only, like the rest of the
+  stack).
+
+## Hard stop hit
+None. No protected-file edits, no env/pip/torch, no un-gating, no deferred-tier.
