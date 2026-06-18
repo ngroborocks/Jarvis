@@ -89,10 +89,28 @@ async def _edge_fetch(text: str) -> bytes:
     return bytes(buf)
 
 
+def _run_edge_fetch(text: str) -> bytes:
+    """Run the async edge fetch to completion, whether or not an event loop is
+    already running in this thread.
+
+    `asyncio.run()` raises "asyncio.run() cannot be called from a running event
+    loop" when a loop is already active (which was happening on every call and
+    forcing the Kokoro fallback). When a loop is running we run the coroutine on
+    a dedicated worker thread (which has no loop of its own); otherwise we take
+    the simple direct path. Does NOT touch STT or GPU assignment."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_edge_fetch(text))        # no running loop: direct
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+        return ex.submit(lambda: asyncio.run(_edge_fetch(text))).result()
+
+
 def _speak_edge(text: str) -> bool:
     """Speak via Edge neural TTS. Returns False on failure (caller falls back)."""
     import soundfile as sf
-    mp3 = asyncio.run(_edge_fetch(text))
+    mp3 = _run_edge_fetch(text)
     if STOP.is_set():
         return True                      # cut short on purpose; don't fall back
     if not mp3:
