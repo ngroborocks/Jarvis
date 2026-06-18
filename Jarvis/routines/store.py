@@ -75,29 +75,47 @@ def remove(name: str) -> bool:
 
 # Default routines seeded on first run so the Phase 3C chain works out of the box.
 # Only added if a routine of that name doesn't already exist — user edits win.
+# LAUNCH vs STREAM are deliberately separate: launching the game must NOT open
+# Twitch/OBS; only the streaming routine does (CLAUDE.md "livestream" chain).
 _DEFAULTS = {
     "stream": {
         "trigger": "start my stream",
         "actions": [{"tool": "start_stream", "args": {}}],
     },
-    "valorant": {
+    "valorant": {                       # LAUNCH ONLY — never opens Twitch/OBS
         "trigger": "launch valorant",
-        "actions": [
-            {"tool": "launch_valorant", "args": {}},
-            {"tool": "open_twitch_chat", "args": {}},
-        ],
+        "actions": [{"tool": "launch_valorant", "args": {}}],
+    },
+    "stream-valorant": {                # the full streaming chain (game+OBS+chat)
+        "trigger": "stream valorant",
+        "actions": [{"tool": "start_stream", "args": {}}],
     },
 }
 
+# The original "valorant" seed wrongly chained open_twitch_chat onto the launch,
+# so "launch Valorant" also opened Twitch. seed_defaults() repairs ONLY this
+# exact known-bad signature — a user who has since customized the routine is
+# never clobbered.
+_BUGGY_VALORANT_ACTIONS = [
+    {"tool": "launch_valorant", "args": {}},
+    {"tool": "open_twitch_chat", "args": {}},
+]
+
 
 def seed_defaults() -> list[str]:
-    """Add any missing default routines. Returns the names actually added."""
+    """Add any missing default routines and repair the known-bad valorant seed.
+    Returns the names actually added or repaired (empty on a no-op second run)."""
     routines = load()
-    added = []
+    changed = []
+    # Repair the launch-vs-stream bug: launch valorant must not open Twitch.
+    val = routines.get("valorant")
+    if val and val.get("actions") == _BUGGY_VALORANT_ACTIONS:
+        routines["valorant"] = dict(_DEFAULTS["valorant"])
+        changed.append("valorant")
     for name, spec in _DEFAULTS.items():
         if name not in routines:
             routines[name] = spec
-            added.append(name)
-    if added:
+            changed.append(name)
+    if changed:
         save(routines)
-    return added
+    return changed

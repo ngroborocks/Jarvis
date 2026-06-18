@@ -91,7 +91,13 @@ def _open_url(url: str) -> str:
 
 
 def _open_twitch_chat() -> str:
-    return _open_url(config.TWITCH_CHAT_URL)
+    url = config.twitch_chat_url()
+    if not url:
+        # No real channel configured — fail honestly rather than opening the
+        # old ".../CHANNEL/chat" placeholder (which loads nothing).
+        raise registry.ToolError(
+            "no Twitch channel configured, sir — set JARVIS_TWITCH_CHANNEL in .env")
+    return _open_url(url)
 
 
 # --- scripted page control (Phase 8 "act as me": search, click, type) --------
