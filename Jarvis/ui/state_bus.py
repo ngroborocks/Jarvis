@@ -138,16 +138,26 @@ def _default() -> dict:
     return d
 
 
+_last_read: dict | None = None      # last successfully-read overlay state
+
+
 def read() -> dict:
-    """Overlay side: read the current state. Safe idle default on any error."""
+    """Overlay side: read the current state. Never crashes the overlay on a
+    missing / locked / partially-written state file — returns the LAST-KNOWN good
+    state (or the idle default before any successful read), so the overlay keeps
+    rendering smoothly instead of crashing or flickering to idle. A deliberate
+    KeyboardInterrupt is left to propagate so the overlay can quit cleanly (the
+    run loop handles it)."""
+    global _last_read
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
         out = _default()
         out.update({k: data.get(k, out[k]) for k in out})
+        _last_read = out
         return out
     except Exception:
-        return _default()
+        return dict(_last_read) if _last_read is not None else _default()
 
 
 def current_state() -> str:
