@@ -275,6 +275,18 @@ _SC_CURSOR_PREAMBLE = re.compile(
 _SC_TYPE_RE = re.compile(
     r"^(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?"
     r"type\s+(?P<txt>.+)$", re.I)
+# A click/tap whose verb appears AFTER a preamble we couldn't fully strip ("move
+# your cursor down with the white background and click the G"). Only searched
+# when the utterance clearly mentions the cursor/mouse, so a compound command
+# like "open chrome and click login" is NOT hijacked into a single screen click.
+_SC_CLICK_ANYWHERE_RE = re.compile(
+    r"\b(?:click|tap)\s+(?:on\s+)?(?:the\s+)?(?P<t>.+)$", re.I)
+_SC_SIGNAL_RE = re.compile(r"\b(?:cursor|mouse|pointer|trackpad)\b", re.I)
+# Drop a trailing conversational clause from a click target ("click the G and
+# tell me what happens" -> "the G"). Conservative: only clear clause boundaries,
+# so a real "save and exit" button name survives.
+_SC_TRAILING_CLAUSE = re.compile(
+    r"\b(?:and then|then|so that|so i can|to see)\b", re.I)
 
 
 def _screen_control_intent(text: str) -> tuple[str, str] | None:
@@ -283,19 +295,28 @@ def _screen_control_intent(text: str) -> tuple[str, str] | None:
     Screen / cursor / desktop CONTROL stays LOCAL — these route to the on-screen
     tools, NEVER the cloud smart lane (which has no screen access). A leading
     "use the cursor/mouse to ..." preamble is stripped first."""
-    t = _SC_WAKE_RE.sub("", text.strip()).rstrip(".!? ")
+    raw = _SC_WAKE_RE.sub("", text.strip()).rstrip(".!? ")
+    had_cursor = bool(_SC_SIGNAL_RE.search(raw))  # cursor/mouse named anywhere
+    t = raw
     while True:                                   # strip one or more cursor preambles
         stripped = _SC_CURSOR_PREAMBLE.sub("", t).strip()
         if stripped == t:
             break
         t = stripped
     low = t.lower()
-    if low.startswith("scroll"):
+    if re.search(r"\bscroll\b", low):             # "scroll down" anywhere
         d = "up" if "up" in low else "down"
         return ("screen_scroll", d)
+    # Prefer a start-anchored click ("click the X"); else, only when the cursor
+    # was explicitly mentioned, catch a click embedded after a preamble we
+    # couldn't fully strip ("move your cursor down ... and click the G").
     m = _SC_CLICK_RE.match(t)
+    if not m and had_cursor:
+        m = _SC_CLICK_ANYWHERE_RE.search(t)
     if m:
-        target = m.group("t").strip().rstrip(".!? ")
+        raw_t = m.group("t").strip()
+        target = (_SC_TRAILING_CLAUSE.split(raw_t, 1)[0].strip() or raw_t)
+        target = target.rstrip(".!? ")
         if target.lower() in _SC_KEYS:
             return ("screen_press", target.lower())
         return ("screen_click", target)
@@ -687,7 +708,25 @@ def _start_mic_publisher(recorder) -> None:
               "so talking over Jarvis won't interrupt. F5 still cuts speech.")
 
 
+def _print_brain_banner() -> None:
+    """Surface the ACTUAL resolved brain model + thinking/lane state at startup,
+    so it's visible in the terminal which model is running (vs. the stale default
+    in the protected llm.py) and whether reasoning is on."""
+    try:
+        from brain import llm
+        from dispatch.model_config import MAIN_BRAIN
+        thinking = "ON" if MAIN_BRAIN.default_thinking else "OFF (/no_think)"
+        smart = os.getenv("JARVIS_SMART_LANE", "grok").strip().lower()
+        smart_desc = "LOCAL-ONLY (off)" if smart in ("off", "0", "no", "false") \
+            else f"cloud={smart}"
+        print(f"[brain] model={llm.MODEL}  thinking={thinking}  "
+              f"smart-lane={smart_desc}")
+    except Exception as e:
+        print(f"[brain] (could not read model config: {type(e).__name__}: {e})")
+
+
 def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
+    _print_brain_banner()
     print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
     on_done = _make_on_done(speak, recorder)
     # Phase 7: proactive daily briefing (JARVIS_BRIEFING_TIME in .env; off if unset).
