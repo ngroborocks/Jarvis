@@ -564,6 +564,26 @@ def _dispatch_prompt(text: str) -> str:
     return t
 
 
+# "use/ask/send/hand ... to Claude [task]" — a hand-off the user asks for
+# explicitly (distinct from the immediate "Claude, <task>" address). These are
+# CONFIRM-GATED: dispatch spends the agent budget, so Jarvis asks "shall I
+# proceed?" first (Neil's preference). "use Claude" with no task -> ask what.
+_CLAUDE_HANDOFF_RE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|go ahead and\s+)?"
+    r"(?:use|ask|send(?:\s+(?:this|it|that))?\s+to|hand(?:\s+(?:this|it|that))?"
+    r"\s+(?:to|over to)|give(?:\s+(?:this|it|that))?\s+to)\s+claude\b"
+    r"[,:]?\s*(?:to\s+|and\s+)?(?P<task>.*)$", re.I)
+
+
+def _claude_handoff(text: str) -> str | None:
+    """Return the task to hand to Claude (possibly '' = ask which), or None if
+    this utterance isn't a Claude hand-off request."""
+    m = _CLAUDE_HANDOFF_RE.match(text.strip().rstrip(".!?"))
+    if not m:
+        return None
+    return m.group("task").strip()
+
+
 def _turn_error_reply(e: Exception) -> str:
     """Speakable message for an unexpected error during a turn. The session must
     NEVER die because one reply path failed (a dead Ollama took the whole stack
@@ -834,7 +854,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                                        for t in _BROWSER_CLOSE_TRIGGERS)
                 desktop_req = _desktop_intent(route_text)
                 account_req = _account_request(route_text)
+                claude_handoff = _claude_handoff(route_text)
                 is_special = (_is_dispatch(route_text) or _is_reload(route_text)
+                              or claude_handoff is not None
                               or account_req is not None
                               or ai_req is not None or search_query is not None
                               or file_req is not None or handoff_project is not None
@@ -940,6 +962,20 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     from learning import researcher
                     state_bus.event(f"learning: {learn_topic[:30]}")
                     reply = researcher.start(learn_topic)
+                elif claude_handoff is not None:
+                    # "use/ask/send/hand ... to Claude [task]" — confirm-gated so
+                    # it never spends the agent budget without a yes.
+                    if not claude_handoff:
+                        reply = "What should I hand to Claude, sir?"
+                    elif not agent_dispatch.budget.can_dispatch():
+                        reply = ("I'm out of today's Claude budget, sir — that "
+                                 "hand-off would exceed the cap.")
+                    else:
+                        from tools import confirm
+                        _task = claude_handoff
+                        reply = confirm.stage(
+                            f"sending “{_task[:50]}” to Claude",
+                            lambda t=_task: agent_dispatch.dispatch(t, on_done))
                 elif _is_dispatch(route_text):
                     state_bus.event("dispatch: Claude job")
                     state_bus.publish(objective={"label": "DISPATCH ACTIVE", "pct": 50})
