@@ -14,7 +14,8 @@ so there is exactly one definition of "protected".
 import os
 
 # The protected root. Anything inside this tree (the Jarvis repo) is off-limits.
-PROTECTED_ROOT = os.path.abspath(r"C:\Users\NEILG\Desktop\Jarvis")
+# realpath (not abspath) so a symlink/Windows junction can't disguise the target.
+PROTECTED_ROOT = os.path.realpath(r"C:\Users\NEILG\Desktop\Jarvis")
 
 
 def is_protected_path(path: str) -> bool:
@@ -27,7 +28,7 @@ def is_protected_path(path: str) -> bool:
     if not path:
         return False
     try:
-        target = os.path.abspath(path)
+        target = os.path.realpath(path)   # resolves symlinks/junctions, not just ..
     except (OSError, ValueError):
         return False
     try:
@@ -72,6 +73,13 @@ def check_command_safety(cmd) -> None:
     A job's actual working directory is validated separately by assert_safe_workdir.
     """
     root_lower = PROTECTED_ROOT.lower()
+    # Scan the WHOLE command string first: splitting on whitespace can break a
+    # path that contains spaces across two tokens, hiding the protected root.
+    raw_joined = (" ".join(str(t) for t in cmd)
+                  if isinstance(cmd, (list, tuple)) else str(cmd))
+    if root_lower in raw_joined.lower():
+        raise PermissionError(
+            f"Refused: command references the protected Jarvis folder. Rule #8.")
     tokens = cmd if isinstance(cmd, (list, tuple)) else str(cmd).split()
     for raw in tokens:
         tok = str(raw).strip().strip('"').strip("'")

@@ -326,14 +326,28 @@ def _verify_launched(cmd: str):
     return False
 
 
+# A bare "word.tld" that should be treated as a website (not an app name). The
+# TLD allowlist keeps non-domains like "node.js" / "vs.code" out (".js"/".code"
+# aren't TLDs) — common real TLDs only, optional path. Schemes/www handled above.
+_DOMAIN_RE = re.compile(
+    r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*"
+    r"\.(?:com|org|net|io|dev|ai|co|gov|edu|app|gg|tv|me|xyz|uk|ca|store)"
+    r"(?:/\S*)?$", re.I)
+
+
 def _app_open(name: str) -> str:
     """Open an app by friendly name, a website by name, or a raw URL."""
     if not name or not name.strip():
         raise registry.ToolError("app_open: what should I open?")
     q = name.strip().rstrip(".?!,").lower()
 
-    # URLs / known sites -> default browser.
-    if q.startswith(("http://", "https://", "www.")) or "." in q.split()[0]:
+    # URLs / known sites -> default browser. Only treat a bare dotted word as a
+    # URL when it ends in a real TLD — otherwise "node.js" / "vs.code" wrongly
+    # navigated to https://node.js instead of resolving the app.
+    first = q.split()[0]
+    looks_urlish = q.startswith(("http://", "https://", "www.")) or bool(
+        _DOMAIN_RE.match(first))
+    if looks_urlish:
         url = q if q.startswith("http") else f"https://{q}"
         webbrowser.open_new_tab(url)
         return f"Opening {q}, sir."

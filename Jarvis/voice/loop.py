@@ -474,8 +474,11 @@ def _do_handoff(project_name: str, on_done) -> str:
     from pathlib import Path
     from tools.files import _SEARCH_ROOTS
     from security.paths import assert_safe_workdir
-    # Find the first directory whose name contains the project name.
-    pn = project_name.lower().rstrip(" project")
+    # Find the first directory whose name contains the project name. Use
+    # removesuffix, NOT rstrip — rstrip(" project") strips a CHARACTER SET, so
+    # "scraper" would become "scra" and never match its folder.
+    pn = project_name.lower().strip()
+    pn = pn.removesuffix(" project").strip() or pn
     found_dir = None
     for root in _SEARCH_ROOTS:
         for p in root.iterdir() if root.exists() else []:

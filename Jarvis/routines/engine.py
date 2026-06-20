@@ -152,13 +152,19 @@ def _teach(text: str) -> str | None:
 
 
 def _match(text: str) -> tuple[str, dict] | None:
-    """Return (name, routine) for the first routine whose trigger is in `text`."""
+    """Return (name, routine) for the routine with the MOST SPECIFIC (longest)
+    trigger that is a substring of `text`. Longest-first so a short trigger
+    (e.g. "stream") can't shadow a more specific one ("stream valorant")."""
     t = text.lower()
+    candidates = []
     for name, routine in store.load().items():
         trig = (routine.get("trigger") or "").strip()
         if trig and trig in t:
-            return name, routine
-    return None
+            candidates.append((len(trig), name, routine))
+    if not candidates:
+        return None
+    _, name, routine = max(candidates, key=lambda c: c[0])
+    return name, routine
 
 
 def _run_actions(routine: dict) -> str | None:
