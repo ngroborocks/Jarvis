@@ -32,7 +32,24 @@ BROWSER_PROFILE_DIR = _get(
     os.path.join(os.path.expanduser("~"), "jarvis_browser_profile"),
 )
 BROWSER_HEADLESS = _get("BROWSER_HEADLESS", "false").strip().lower() == "true"
-TWITCH_CHAT_URL = _get("TWITCH_CHAT_URL", "https://www.twitch.tv/popout/CHANNEL/chat")
+
+# --- Twitch ---
+# The real channel is sourced from .env (JARVIS_TWITCH_CHANNEL) and never
+# hardcoded. A full-URL override (TWITCH_CHAT_URL) still wins, but a leftover
+# ".../CHANNEL/chat" placeholder is treated as UNCONFIGURED. When no channel is
+# configured, twitch_chat_url() returns "" so open_twitch_chat fails honestly
+# ("no Twitch channel configured, sir") instead of opening a dead placeholder.
+TWITCH_CHANNEL = _get("JARVIS_TWITCH_CHANNEL", "").strip()
+_TWITCH_CHAT_URL_OVERRIDE = _get("TWITCH_CHAT_URL", "").strip()
+
+
+def twitch_chat_url() -> str:
+    """Twitch chat popout URL from config, or '' if no channel is configured."""
+    if _TWITCH_CHAT_URL_OVERRIDE and "CHANNEL" not in _TWITCH_CHAT_URL_OVERRIDE:
+        return _TWITCH_CHAT_URL_OVERRIDE
+    if TWITCH_CHANNEL:
+        return f"https://www.twitch.tv/popout/{TWITCH_CHANNEL}/chat"
+    return ""
 
 # --- App launch ---
 # Full command line to launch Valorant via the Riot Client. Adjust the path to

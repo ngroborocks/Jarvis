@@ -36,9 +36,14 @@ from tools import registry
 from ui import state_bus
 
 # Explicit web-search triggers (rule #6: gated; only these phrases open the gate).
+# Longest-first so the most specific prefix is stripped. Web search fires ONLY on
+# one of these — there is no implicit/auto escalation here.
 _WEBSEARCH_PREFIXES = (
-    "search the web for", "search online for", "search the internet for",
-    "look up", "google", "web search",
+    "deep search the web for", "deep search the internet for", "deep search for",
+    "deep search", "search the web for", "search online for",
+    "search the internet for", "search the web", "do a web search for",
+    "do a search for", "search for", "search up", "look up", "google",
+    "web search", "search",
 )
 
 # Force a specific AI provider for this query, bypassing the complexity router.
@@ -289,21 +294,65 @@ _SC_CLICK_RE = re.compile(
 _SC_KEYS = ("enter", "return", "tab", "escape", "esc", "space", "spacebar",
             "up", "down", "left", "right", "page up", "page down", "home",
             "end", "backspace", "delete")
+# A leading "use the cursor/mouse to|and|, ..." preamble — stripped so the real
+# screen action underneath ("use the cursor, click the library button") still
+# routes LOCALLY instead of leaking to the cloud smart lane.
+_SC_CURSOR_PREAMBLE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?"
+    r"(?:use|using|with|move|grab|take|control)\s+(?:the\s+|your\s+|my\s+)?"
+    r"(?:cursor|mouse|pointer|trackpad)\b\s*(?:to|and|,|then)?\s*", re.I)
+# "type X" at the current focus (the "type X into Y" form is the inject_type lane).
+_SC_TYPE_RE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?"
+    r"type\s+(?P<txt>.+)$", re.I)
+# A click/tap whose verb appears AFTER a preamble we couldn't fully strip ("move
+# your cursor down with the white background and click the G"). Only searched
+# when the utterance clearly mentions the cursor/mouse, so a compound command
+# like "open chrome and click login" is NOT hijacked into a single screen click.
+_SC_CLICK_ANYWHERE_RE = re.compile(
+    r"\b(?:click|tap)\s+(?:on\s+)?(?:the\s+)?(?P<t>.+)$", re.I)
+_SC_SIGNAL_RE = re.compile(r"\b(?:cursor|mouse|pointer|trackpad)\b", re.I)
+# Drop a trailing conversational clause from a click target ("click the G and
+# tell me what happens" -> "the G"). Conservative: only clear clause boundaries,
+# so a real "save and exit" button name survives.
+_SC_TRAILING_CLAUSE = re.compile(
+    r"\b(?:and then|then|so that|so i can|to see)\b", re.I)
 
 
 def _screen_control_intent(text: str) -> tuple[str, str] | None:
-    """('screen_click'|'screen_press'|'screen_scroll', arg) or None."""
-    t = _SC_WAKE_RE.sub("", text.strip()).rstrip(".!? ")
+    """('screen_click'|'screen_press'|'screen_scroll'|'screen_type', arg) or None.
+
+    Screen / cursor / desktop CONTROL stays LOCAL — these route to the on-screen
+    tools, NEVER the cloud smart lane (which has no screen access). A leading
+    "use the cursor/mouse to ..." preamble is stripped first."""
+    raw = _SC_WAKE_RE.sub("", text.strip()).rstrip(".!? ")
+    had_cursor = bool(_SC_SIGNAL_RE.search(raw))  # cursor/mouse named anywhere
+    t = raw
+    while True:                                   # strip one or more cursor preambles
+        stripped = _SC_CURSOR_PREAMBLE.sub("", t).strip()
+        if stripped == t:
+            break
+        t = stripped
     low = t.lower()
-    if low.startswith("scroll"):
+    if re.search(r"\bscroll\b", low):             # "scroll down" anywhere
         d = "up" if "up" in low else "down"
         return ("screen_scroll", d)
+    # Prefer a start-anchored click ("click the X"); else, only when the cursor
+    # was explicitly mentioned, catch a click embedded after a preamble we
+    # couldn't fully strip ("move your cursor down ... and click the G").
     m = _SC_CLICK_RE.match(t)
+    if not m and had_cursor:
+        m = _SC_CLICK_ANYWHERE_RE.search(t)
     if m:
-        target = m.group("t").strip().rstrip(".!? ")
+        raw_t = m.group("t").strip()
+        target = (_SC_TRAILING_CLAUSE.split(raw_t, 1)[0].strip() or raw_t)
+        target = target.rstrip(".!? ")
         if target.lower() in _SC_KEYS:
             return ("screen_press", target.lower())
         return ("screen_click", target)
+    mt = _SC_TYPE_RE.match(t)            # "type X" (not "type X into Y")
+    if mt and not re.search(r"\b(in|into)\b", mt.group("txt"), re.I):
+        return ("screen_type", mt.group("txt").strip().rstrip(".!? "))
     return None
 
 # How long the mic stays hot after Jarvis speaks, so Neil can reply without the
@@ -367,11 +416,16 @@ def _is_dispatch(text: str) -> bool:
 
 
 def _websearch_query(text: str) -> str | None:
-    """Return the search query if `text` is an explicit web-search request, else None."""
+    """Return the search query if `text` is an EXPLICIT web-search request, else
+    None. Explicit-trigger only — there is no implicit escalation. File searches
+    ('search for files about X') own their phrasing and are never web searches."""
     t = text.strip().lower()
-    for pre in _WEBSEARCH_PREFIXES:
-        if t.startswith(pre):
-            return text.strip()[len(pre):].strip(" ,.?")
+    if any(t.startswith(p) for p in _FILE_SEARCH_PREFIXES):
+        return None                              # the file-search lane owns these
+    for pre in _WEBSEARCH_PREFIXES:              # longest-first
+        if t == pre or t.startswith(pre + " "):
+            q = text.strip()[len(pre):].strip(" ,.?")
+            return q or None
     return None
 
 
@@ -381,6 +435,25 @@ def _ai_provider_request(text: str) -> tuple[str, str] | None:
     for pre, provider in _AI_PROVIDER_PREFIXES.items():
         if t.startswith(pre):
             return provider, text.strip()[len(pre):].strip(" ,.?")
+    return None
+
+
+# Account / credential requests Jarvis genuinely can't do. These must be answered
+# HONESTLY here (a capability Jarvis lacks) — never leaked to a search/cloud lane
+# that would chatbot at them ("use account neocloup.999" -> Gemini was the bug).
+_ACCOUNT_RE = re.compile(
+    r"^(?:use\s+account\b|use\s+the\s+account\b|switch\s+account\b|"
+    r"switch\s+to\s+account\b|sign\s*in\b|sign\s*into\b|log\s*in\b|"
+    r"log\s*into\b|login\b|use\s+my\s+\w+\s+account\b)", re.I)
+
+
+def _account_request(text: str) -> str | None:
+    """Honest reply for account/sign-in requests (a capability Jarvis lacks)."""
+    t = _WAKE_RE.sub("", text.strip()).strip()
+    if _ACCOUNT_RE.match(t):
+        return ("I can't sign into accounts or use credentials, sir — that's not "
+                "something I'm able to do. Tell me what to do once you're signed "
+                "in and I'll take it from there.")
     return None
 
 
@@ -480,8 +553,11 @@ def _do_handoff(project_name: str, on_done) -> str:
     from pathlib import Path
     from tools.files import _SEARCH_ROOTS
     from security.paths import assert_safe_workdir
-    # Find the first directory whose name contains the project name.
-    pn = project_name.lower().rstrip(" project")
+    # Find the first directory whose name contains the project name. Use
+    # removesuffix, NOT rstrip — rstrip(" project") strips a CHARACTER SET, so
+    # "scraper" would become "scra" and never match its folder.
+    pn = project_name.lower().strip()
+    pn = pn.removesuffix(" project").strip() or pn
     found_dir = None
     for root in _SEARCH_ROOTS:
         for p in root.iterdir() if root.exists() else []:
@@ -565,6 +641,26 @@ def _dispatch_prompt(text: str) -> str:
         if low.startswith(pre):
             return t[len(pre):].strip(" ,")
     return t
+
+
+# "use/ask/send/hand ... to Claude [task]" — a hand-off the user asks for
+# explicitly (distinct from the immediate "Claude, <task>" address). These are
+# CONFIRM-GATED: dispatch spends the agent budget, so Jarvis asks "shall I
+# proceed?" first (Neil's preference). "use Claude" with no task -> ask what.
+_CLAUDE_HANDOFF_RE = re.compile(
+    r"^(?:please\s+)?(?:can you\s+|could you\s+|go ahead and\s+)?"
+    r"(?:use|ask|send(?:\s+(?:this|it|that))?\s+to|hand(?:\s+(?:this|it|that))?"
+    r"\s+(?:to|over to)|give(?:\s+(?:this|it|that))?\s+to)\s+claude\b"
+    r"[,:]?\s*(?:to\s+|and\s+)?(?P<task>.*)$", re.I)
+
+
+def _claude_handoff(text: str) -> str | None:
+    """Return the task to hand to Claude (possibly '' = ask which), or None if
+    this utterance isn't a Claude hand-off request."""
+    m = _CLAUDE_HANDOFF_RE.match(text.strip().rstrip(".!?"))
+    if not m:
+        return None
+    return m.group("task").strip()
 
 
 def _turn_error_reply(e: Exception) -> str:
@@ -714,7 +810,25 @@ def _start_mic_publisher(recorder) -> None:
               "so talking over Jarvis won't interrupt. F5 still cuts speech.")
 
 
+def _print_brain_banner() -> None:
+    """Surface the ACTUAL resolved brain model + thinking/lane state at startup,
+    so it's visible in the terminal which model is running (vs. the stale default
+    in the protected llm.py) and whether reasoning is on."""
+    try:
+        from brain import llm
+        from dispatch.model_config import MAIN_BRAIN
+        thinking = "ON" if MAIN_BRAIN.default_thinking else "OFF (/no_think)"
+        smart = os.getenv("JARVIS_SMART_LANE", "grok").strip().lower()
+        smart_desc = "LOCAL-ONLY (off)" if smart in ("off", "0", "no", "false") \
+            else f"cloud={smart}"
+        print(f"[brain] model={llm.MODEL}  thinking={thinking}  "
+              f"smart-lane={smart_desc}")
+    except Exception as e:
+        print(f"[brain] (could not read model config: {type(e).__name__}: {e})")
+
+
 def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
+    _print_brain_banner()
     print(f'Ready. Say "{wake_word}" then talk. Ctrl+C to quit.')
     on_done = _make_on_done(speak, recorder)
     # Phase 7: proactive daily briefing (JARVIS_BRIEFING_TIME in .env; off if unset).
@@ -821,7 +935,11 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_browser_close = any(t in t_low
                                        for t in _BROWSER_CLOSE_TRIGGERS)
                 desktop_req = _desktop_intent(route_text)
+                account_req = _account_request(route_text)
+                claude_handoff = _claude_handoff(route_text)
                 is_special = (_is_dispatch(route_text) or _is_reload(route_text)
+                              or claude_handoff is not None
+                              or account_req is not None
                               or ai_req is not None or search_query is not None
                               or file_req is not None or handoff_project is not None
                               or is_inbox or is_index_refresh
@@ -842,6 +960,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 routine_reply = None if is_special else routines.handle(user_text)
                 if datetime_reply is not None:
                     reply = datetime_reply
+                elif account_req is not None:
+                    # Capability Jarvis lacks — answer honestly, never search/cloud.
+                    reply = account_req
                 elif is_briefing:
                     from copilot import briefing as copilot_briefing
                     state_bus.event("briefing requested")
@@ -927,6 +1048,20 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     from learning import researcher
                     state_bus.event(f"learning: {learn_topic[:30]}")
                     reply = researcher.start(learn_topic)
+                elif claude_handoff is not None:
+                    # "use/ask/send/hand ... to Claude [task]" — confirm-gated so
+                    # it never spends the agent budget without a yes.
+                    if not claude_handoff:
+                        reply = "What should I hand to Claude, sir?"
+                    elif not agent_dispatch.budget.can_dispatch():
+                        reply = ("I'm out of today's Claude budget, sir — that "
+                                 "hand-off would exceed the cap.")
+                    else:
+                        from tools import confirm
+                        _task = claude_handoff
+                        reply = confirm.stage(
+                            f"sending “{_task[:50]}” to Claude",
+                            lambda t=_task: agent_dispatch.dispatch(t, on_done))
                 elif _is_dispatch(route_text):
                     state_bus.event("dispatch: Claude job")
                     state_bus.publish(objective={"label": "DISPATCH ACTIVE", "pct": 50})
@@ -1012,8 +1147,14 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                         # Brain Routing v2: the local model gets the safe tool
                         # registry — it acts on natural phrasing the keyword
                         # fast-path above didn't catch, or just chats.
+                        # feat/brain-dispatch: route the brain-lane turn through
+                        # the dispatcher (logs every decision, handles the
+                        # deterministic "open X" launch backstop + the "that was
+                        # wrong" miss-flag) and decline to agent.respond for the
+                        # rest. Kill-switch/wake/STT/TTS paths are untouched.
                         from brain import agent
-                        reply = agent.respond(user_text)
+                        from dispatch import bridge
+                        reply = bridge.handle(user_text, agent.respond)
                     else:
                         brain_lane = "chat"
                         reply = llm.think(user_text)

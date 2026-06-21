@@ -4,7 +4,22 @@ GPU detection and role assignment utilities.
 Used by supervisor.py on every startup. Kept as a pure utility module
 (no main(), no imports of voice/brain) so it stays dependency-light and
 can be imported from tests or future tooling without side-effects.
+
+It DOES, deliberately, load `.env` into the process environment on import —
+because the Supervisor imports launcher before anything else, and several
+modules (notably the PROTECTED brain/llm.py) read env vars like OLLAMA_MODEL at
+import time. Without this, the brain would silently fall back to its old default
+model whenever OLLAMA_MODEL lives only in .env. This is the earliest
+non-protected chokepoint to fix that ordering bug. Real OS env vars still win.
 """
+
+# Load .env FIRST, before any module that reads OLLAMA_MODEL / JARVIS_* at import
+# time (brain/llm.py is protected and can't do this itself). Best-effort.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
 
 import subprocess
 

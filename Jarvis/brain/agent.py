@@ -371,6 +371,49 @@ def _smart_answer(text: str, web_only: bool = False) -> str | None:
     return None
 
 
+# Honesty chokepoint (live-verified 2026-06-18 on qwen3:14b). When the model
+# returns NO tool call but still NARRATES a completed action ("I've opened the
+# tab", "is now running") or fabricates research it never looked up ("the top
+# recommendation is AllRecipes, 4.8 stars"), nothing actually happened — the
+# safe tool set has no web-reading tool, so it invents instead of admitting it.
+# This replaces that confident lie with an honest admission, and (for research)
+# offers the Claude hand-off. Only fires when no tool ran this turn and the reply
+# isn't a clarifying question or already an honest "I can't".
+_FALSE_SUCCESS_RE = re.compile(
+    r"\b(?:i'?ve|i have|i)\s+(?:just\s+|already\s+)?"
+    r"(?:opened|searched|created|added|saved|launched|started|clicked|"
+    r"closed|scrolled|typed|sent|made|set up|pulled up|brought up|"
+    r"evaluated|compared|looked (?:up|over)|found)\b"
+    r"|\bin a (?:new )?tab\b"
+    r"|\bis now (?:open|running|displayed|saved|set|playing)\b", re.I)
+_RESEARCH_REQ_RE = re.compile(
+    r"\b(?:search|look (?:up|over|through)|compare|browse|research|"
+    r"find (?:me )?(?:a |an |the |some |good |me )?\w+)\b", re.I)
+_ALREADY_HONEST_RE = re.compile(
+    r"\b(?:can'?t|cannot|can not|don'?t have|do not have|unable|"
+    r"not able|no tool|didn'?t actually)\b", re.I)
+
+
+def _honesty_override(user_text: str, reply: str) -> str | None:
+    """If `reply` is a no-tool confabulation, return an honest replacement; else
+    None. Conservative: never rewrites a clarifying question or an already-honest
+    'I can't' reply, so real chat is untouched."""
+    r = reply.strip()
+    if not r or r.rstrip().endswith("?"):     # a clarifying question is honest
+        return None
+    if _ALREADY_HONEST_RE.search(r):          # already admitted it can't — leave
+        return None
+    research = bool(_RESEARCH_REQ_RE.search(user_text))
+    claims = bool(_FALSE_SUCCESS_RE.search(r))
+    if not claims and not (research and len(r.split()) > 12):
+        return None
+    if research:
+        return ("I can't read and compare pages myself, sir — I can open a "
+                "search for you, or say 'Claude' and I'll hand it to the agent.")
+    return ("I didn't actually do that, sir — I didn't run a tool, so nothing "
+            "happened. Shall I try it properly?")
+
+
 def respond(user_text: str) -> str:
     """One turn: chat OR act via tools. Falls back to llm.think on any error."""
     import ollama
@@ -445,6 +488,11 @@ def respond(user_text: str) -> str:
                 calls = list(msg.get("tool_calls") or [])
             if not calls:
                 reply = (msg.get("content") or "").strip() or "Sir?"
+                honest = _honesty_override(user_text, reply)
+                if honest is not None:
+                    print("[agent] honesty chokepoint: no tool ran but the reply "
+                          "claimed/fabricated one — replaced with honest decline")
+                    reply = honest
                 llm._publish_stats(resp)
                 llm.record_exchange(user_text, reply)
                 return reply

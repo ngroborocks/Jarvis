@@ -170,7 +170,10 @@ def run() -> int:
             elif ev.type == pygame.VIDEORESIZE and not fullscreen:
                 rebuild()
 
-        st = state_bus.read()
+        try:
+            st = state_bus.read()
+        except KeyboardInterrupt:
+            break                 # Ctrl+C during the state read -> quit cleanly
         state = st["state"]
         st.update(sysstats.stats())
         if not st["model"]:

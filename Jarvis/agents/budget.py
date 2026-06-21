@@ -45,8 +45,15 @@ def _load() -> dict:
 
 
 def _save(data: dict) -> None:
-    with open(LEDGER, "w", encoding="utf-8") as f:
+    # Write-and-replace so a crash mid-write can't leave a truncated ledger that
+    # _load() would treat as corrupt and silently reset to spent=0 (fail-OPEN,
+    # wiping the day's recorded budget). os.replace is atomic on the same volume.
+    tmp = f"{LEDGER}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, LEDGER)
 
 
 def spent_today() -> float:

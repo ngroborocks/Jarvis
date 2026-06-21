@@ -277,7 +277,62 @@ def _resolve_app(name: str) -> str | None:
     found = _app_paths_lookup(key.replace(" ", ""))
     if found:
         return found
+    # Installed-apps index (Task 2): fuzzy-match the spoken name to a REAL .exe
+    # discovered from Start Menu shortcuts + the registry. Confident match only;
+    # otherwise None, so app_open fails honestly instead of guessing.
+    try:
+        from tools import appindex
+        hit = appindex.resolve(name)
+        if hit and os.path.exists(hit[0]):
+            return hit[0]
+    except Exception:
+        pass
     return None
+
+
+def _verify_launched(cmd: str):
+    """Best-effort post-launch verification (Task 3): did a process for `cmd`
+    actually appear shortly after we started it? Returns True/False, or None when
+    verification is unavailable/disabled — the caller then falls back to Task-1
+    honest reporting rather than upgrading to a confident success. Bounded by a
+    short timeout so it never stalls a turn. Only ever DOWNGRADES a claim; a real
+    launch (resolved target + successful Popen) is never reported as a failure.
+
+    NOTE: this is process-based verification, appropriate for "did the app
+    launch". The broader screen/vision VERIFY step (qwen2.5vl) for arbitrary
+    on-screen results is unwired and intentionally left — see BUILD_REPORT."""
+    if os.getenv("JARVIS_LAUNCH_VERIFY", "on").strip().lower() in (
+            "off", "0", "no", "false"):
+        return None
+    target = cmd if os.path.exists(cmd) else cmd.split()[0]
+    base = os.path.splitext(os.path.basename(target))[0].lower()
+    if not base:
+        return None
+    try:
+        import time
+        import psutil
+    except Exception:
+        return None
+    deadline = time.time() + float(os.getenv("JARVIS_LAUNCH_VERIFY_TIMEOUT", "1.5"))
+    while time.time() < deadline:
+        for p in psutil.process_iter(["name"]):
+            try:
+                pn = os.path.splitext(p.info["name"] or "")[0].lower()
+                if pn == base or (len(base) >= 4 and base in pn):
+                    return True
+            except Exception:
+                continue
+        time.sleep(0.3)
+    return False
+
+
+# A bare "word.tld" that should be treated as a website (not an app name). The
+# TLD allowlist keeps non-domains like "node.js" / "vs.code" out (".js"/".code"
+# aren't TLDs) — common real TLDs only, optional path. Schemes/www handled above.
+_DOMAIN_RE = re.compile(
+    r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*"
+    r"\.(?:com|org|net|io|dev|ai|co|gov|edu|app|gg|tv|me|xyz|uk|ca|store)"
+    r"(?:/\S*)?$", re.I)
 
 
 def _app_open(name: str) -> str:
@@ -286,8 +341,13 @@ def _app_open(name: str) -> str:
         raise registry.ToolError("app_open: what should I open?")
     q = name.strip().rstrip(".?!,").lower()
 
-    # URLs / known sites -> default browser.
-    if q.startswith(("http://", "https://", "www.")) or "." in q.split()[0]:
+    # URLs / known sites -> default browser. Only treat a bare dotted word as a
+    # URL when it ends in a real TLD — otherwise "node.js" / "vs.code" wrongly
+    # navigated to https://node.js instead of resolving the app.
+    first = q.split()[0]
+    looks_urlish = q.startswith(("http://", "https://", "www.")) or bool(
+        _DOMAIN_RE.match(first))
+    if looks_urlish:
         url = q if q.startswith("http") else f"https://{q}"
         webbrowser.open_new_tab(url)
         return f"Opening {q}, sir."
@@ -304,25 +364,22 @@ def _app_open(name: str) -> str:
 
     cmd = _resolve_app(q)
     if cmd is None:
-        # Not an installed app: find the real website rather than guessing a
-        # domain (https://<name> guesses land on parked/squatter pages).
+        # Not a resolvable installed app. Try the REAL website for the name; if
+        # that fails too, FAIL HONESTLY. We never fake success with a blind
+        # `start "<name>"` (which "succeeds" even when nothing is installed) —
+        # that was the source of "Opening X, sir." for apps that don't exist.
         url = _site_lookup(q)
         if url:
             webbrowser.open_new_tab(url)
-            return f"Opening {q}, sir."
-        if " " not in q:
-            # single token might be a Store app the shell can resolve
-            check_command_safety(q)
-            try:
-                subprocess.Popen(f'start "" "{q}"', shell=True)
-                return f"Trying to open {q}, sir."
-            except OSError as e:
-                raise registry.ToolError(f"couldn't open {q!r}: {e}") from e
+            return f"Opening the {q} website, sir."
         raise registry.ToolError(
-            f"I couldn't find an app or site called {q!r}")
+            f"I couldn't find an app called {q!r} installed on this machine, sir.")
     check_command_safety(cmd)
+    # Only reachable when _resolve_app found a REAL target (a path that exists,
+    # an exe on PATH, or an App Paths entry) — so the launch claim is truthful.
+    shell_launch = cmd.startswith("start ")
     try:
-        if cmd.startswith("start "):
+        if shell_launch:
             subprocess.Popen(cmd, shell=True)
         elif os.path.exists(cmd):                 # full path, spaces and all
             subprocess.Popen([cmd], close_fds=True)
@@ -330,7 +387,16 @@ def _app_open(name: str) -> str:
             import shlex
             subprocess.Popen(shlex.split(cmd, posix=False), close_fds=True)
     except OSError as e:
-        raise registry.ToolError(f"couldn't open {q!r}: {e}") from e
+        raise registry.ToolError(f"I couldn't open {q!r}, sir: {e}") from e
+    # A `start ...` shell launch always "succeeds" at the Popen level regardless
+    # of whether the target exists, so it is UNVERIFIABLE — say so honestly
+    # rather than claiming a confident success.
+    if shell_launch:
+        return f"I tried to open {q}, sir, though I couldn't confirm it opened."
+    # Task 3: where verification is available, the success claim depends on it;
+    # where it isn't (None), fall back to the honest "we launched a real target".
+    if _verify_launched(cmd) is False:
+        return f"I started {q}, sir, but couldn't confirm its window opened."
     return f"Opening {q}, sir."
 
 
