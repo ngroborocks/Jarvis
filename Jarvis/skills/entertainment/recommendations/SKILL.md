@@ -1,14 +1,22 @@
 ---
 name: recommendations
-description: Recommend movies, shows, games, and books.
+description: Suggest games, music, films to try.
+tools: web_search
 ---
 
 # Recommendations
 
-Recommend movies, shows, games, and books.
+Suggest what to play/listen/watch next. The taste/reasoning is the **smart lane**
+(local model in persona); for current/what's-new options it can pull from the
+**gated** `web_search` on an explicit trigger.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Gating (rule #6)
+`web_search` is `gated=True` and NOT in `_SAFE_TOOLS` — recency lookups run only
+on an explicit search trigger.
+
+## Failure modes (all spoken)
+- No search result → an explicit spoken line; the brain still offers a
+  model-based suggestion rather than going silent.
 
 ## TODO
-- Flesh out the `recommendations` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Personalise from Steam playtime / Spotify history once those add-ons land.

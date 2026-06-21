@@ -156,15 +156,18 @@ def _safe_read(path: Path) -> str:
 
 # --- public interface --------------------------------------------------------
 
-def capture(text: str, title: str | None = None) -> Path:
+def capture(text: str, title: str | None = None,
+            tags: list[str] | None = None) -> Path:
     """Write an unprocessed note to `raw/`. Returns the file path.
 
-    This is the quick-dump entry: transcripts, scratch, the working-memory
-    summaries produced by the RAM budget (brain/memory_budget.py)."""
+    This is the quick-dump entry: transcripts, scratch, voice notes, and the
+    working-memory summaries produced by the RAM budget (brain/memory_budget.py).
+    `tags` defaults to ['raw']; callers (e.g. the notes skill) pass their own,
+    such as ['note'], so they can find their captures later via frontmatter."""
     _ensure_tree()
     stem = _slug(title) if title else "capture-" + datetime.now().strftime("%Y%m%d-%H%M%S")
     path = _unique_path(raw_dir(), stem)
-    body = _frontmatter(title or stem, tags=["raw"]) + (text or "")
+    body = _frontmatter(title or stem, tags=tags if tags is not None else ["raw"]) + (text or "")
     path.write_text(body if body.endswith("\n") else body + "\n", encoding="utf-8")
     return path
 

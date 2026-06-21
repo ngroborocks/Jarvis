@@ -1,14 +1,20 @@
 ---
 name: explainer
-description: ELI5 or deep-dive any topic.
+description: Explain a concept simply.
+tools: vault_recall
 ---
 
 # Explainer
 
-ELI5 or deep-dive any topic.
+Explain a concept at the depth Neil asks for ("explain X like I'm five",
+"go deeper"). The reasoning is the **brain/smart lane**. If Jarvis has previously
+**learned** the topic (Phase-6 deep learning), it grounds the answer in the local
+vector store via the research lane (`learning/researcher.answer`) and the vault
+(`vault_recall`) instead of guessing.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Failure modes (all spoken)
+- Unknown/again-empty → an explicit line; the brain falls back to `llm.think`
+  (never goes mute).
 
 ## TODO
-- Flesh out the `explainer` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Auto-offer "want me to learn this properly?" → kicks off `researcher.start`.

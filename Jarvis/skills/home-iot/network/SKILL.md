@@ -1,14 +1,22 @@
 ---
 name: network
-description: Check devices, speed, and uptime.
+description: Report local network info.
+tools: network_info
 ---
 
 # Network
 
-Check devices, speed, and uptime.
+Report this machine's network identity via `network_info` (`tools/netinfo.py`):
+hostname + local IP address(es). Read-only stdlib `socket` — no traffic, no
+scanning, in `_SAFE_TOOLS`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Scope / safety
+Deliberately does **not** scan the LAN, probe ports, or touch other devices
+(that would be intrusive). It only reports THIS machine's basics.
+
+## Failure modes (all spoken, never silent)
+- Can't resolve a local IP → reports the hostname and says so explicitly.
+- Lookup error → a spoken line, never a traceback.
 
 ## TODO
-- Flesh out the `network` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Optional gated public-IP / geolocation lookup (explicit trigger) if Neil wants it.

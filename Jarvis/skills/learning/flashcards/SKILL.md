@@ -1,14 +1,25 @@
 ---
 name: flashcards
-description: Generate and review flashcards (feeds the vault).
+description: Build and review a flashcard deck.
+tools: flashcard_add, flashcard_quiz
 ---
 
 # Flashcards
 
-Generate and review flashcards (feeds the vault).
+A review deck in the vault (`vault/flashcards.md`) via `tools/flashcards.py`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## How it works
+- `flashcard_add(spec)` — add a card; spec is `question :: answer`
+  (`|||`, ` - `, or a trailing `?` also accepted).
+- `flashcard_quiz()` — draw a random card to review (question, then answer).
+
+## FORGET-ALL behavior
+In the FORGET-protected vault → the deck **survives FORGET-ALL**. Append/review
+only — never deletes.
+
+## Failure modes (all spoken, never silent)
+- Empty / one-sided spec → asks for both sides with an example.
+- Empty deck on quiz → tells Neil to add one. I/O error → spoken ToolError.
 
 ## TODO
-- Flesh out the `flashcards` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Spaced-repetition scheduling (track last-seen / due) — needs a clock.

@@ -1,14 +1,26 @@
 ---
 name: system-monitor
-description: CPU, GPU, RAM, disk, and temperature readouts (feeds the HUD).
+description: Report CPU, memory, disk, and GPU health.
+tools: system_stats, gpu_status, process_list
 ---
 
 # System Monitor
 
-CPU, GPU, RAM, disk, and temperature readouts (feeds the HUD).
+Read-only health snapshot of this machine via `tools/sysinfo.py` (psutil +
+nvidia-smi) — no network, no writes.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Tools
+- `system_stats` — CPU %, RAM used/total, disk used/total.
+- `gpu_status` — GPU name, temp, VRAM, utilisation (nvidia-smi).
+- `process_list` — top processes by memory.
+
+All three are in `_SAFE_TOOLS` (read-only), so the local model can answer
+"how's the system" / "what's my GPU doing" directly.
+
+## Failure modes (all spoken, never silent)
+- `psutil` missing → "the psutil package isn't installed."
+- No NVIDIA / nvidia-smi absent → "I can't see an NVIDIA GPU."
+- Query error → a spoken line with the reason; no traceback.
 
 ## TODO
-- Flesh out the `system-monitor` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Optional thresholds + proactive alert into the daily brief (temp/VRAM high).

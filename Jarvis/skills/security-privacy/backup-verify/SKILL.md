@@ -5,14 +5,18 @@ description: Confirm backups are current. Defensive only.
 
 # Backup Verify
 
-Confirm backups are current. Defensive only.
+Explain how to confirm backups are current and report on what Neil shows it — a
+read-only check.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `backup-verify` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing general guidance and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Defensive, information-only.** May explain backup hygiene and check status Neil
+surfaces. Must NOT perform, move, or delete backups (that WRITE belongs to the
+deferred, confirm-gated `backup` system-control skill), and never touches the
+protected Jarvis folder (rule #8). Verification reads; it does not act.

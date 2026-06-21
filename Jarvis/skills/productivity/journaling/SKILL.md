@@ -1,14 +1,28 @@
 ---
 name: journaling
-description: Guided reflection prompts that write to the vault.
+description: Keep a dated personal journal.
+tools: journal_add, journal_read
 ---
 
 # Journaling
 
-Guided reflection prompts that write to the vault.
+A dated personal journal in the vault (`vault/journal-entries.md`) via
+`tools/journaling.py`. Reuses the same vault root as `tasks`/`notes`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## How it works
+- `journal_add(text)` — appends a timestamped entry.
+- `journal_read()` — reads back the last few entries.
+
+Distinct from `journal.md` (verbatim conversation log for memory reload) and
+`memory/thoughts/` (per-turn telemetry) — this is Neil's own reflective journal.
+
+## FORGET-ALL behavior
+In the FORGET-protected vault, so journal entries **survive FORGET-ALL**; only a
+guarded PURGE could remove them. Append/read only — never deletes.
+
+## Failure modes (all spoken, never silent)
+- Empty entry → asks what to write. Empty journal on read → explicit line.
+- I/O error → a spoken ToolError, never a traceback.
 
 ## TODO
-- Flesh out the `journaling` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Optional mood/tag prompts and a weekly journal recap into the daily brief.

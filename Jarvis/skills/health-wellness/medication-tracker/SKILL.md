@@ -5,14 +5,19 @@ description: Medication schedule and interaction lookup. Information only, not p
 
 # Medication Tracker
 
-Medication schedule and interaction lookup. Information only, not prescribing.
+Record what Neil says he has taken and read it back (logging uses
+`journaling`/`notes`), plus general drug-information lookup.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `medication-tracker` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing `journaling`/`notes` tools and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Information only — NOT prescribing or pharmacological advice.** May keep a log
+Neil dictates and surface general, public drug information. Must NOT set or adjust
+doses, recommend starting/stopping a medication, diagnose, or advise on
+interactions as a clinician — and it never administers or changes anything. All
+medication decisions and interaction concerns → defer to a pharmacist or doctor.

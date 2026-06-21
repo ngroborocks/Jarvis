@@ -1,14 +1,19 @@
 ---
 name: tutor
-description: Quizzes, spaced repetition, and practice problems.
+description: Teach a topic interactively, step by step.
+tools: vault_recall
 ---
 
 # Tutor
 
-Quizzes, spaced repetition, and practice problems.
+Walk Neil through a topic interactively — explain, check understanding, adjust.
+The teaching loop is the **smart lane**; for a topic Jarvis has learned, it does
+RAG over the local store (`researcher.answer`) and the vault (`vault_recall`) so
+answers are grounded. Pairs with `flashcards` (turn a lesson into cards) and
+`skill-tracker` (log progress).
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Failure modes (all spoken)
+- Model/topic unavailable → an explicit spoken line; never a traceback.
 
 ## TODO
-- Flesh out the `tutor` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Generate a short quiz from the session and push it into the flashcard deck.

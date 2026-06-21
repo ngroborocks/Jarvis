@@ -249,6 +249,36 @@ def _note_intent(text: str) -> tuple[str, str] | None:
         return ("note_add", m.group("t").strip())
     return None
 
+
+# Voice tasks (mirrors notes): capture/list/complete to-dos in the vault.
+_TASK_ADD_RE = re.compile(
+    r"^(?:please\s+)?(?:add|make|create|new)\s+(?:a\s+|an\s+)?(?:task|to-?do)\s*"
+    r"(?:saying|that|to|about|:)?\s*(?P<t>.+)$", re.I)
+_TASK_DONE_RE = re.compile(
+    r"^(?:please\s+)?(?:mark|set|check|cross)\s+(?:off\s+)?(?P<t>.+?)\s+"
+    r"(?:as\s+)?(?:done|complete|completed|off|finished)\b.*$", re.I)
+_TASK_DONE2_RE = re.compile(
+    r"^(?:please\s+)?(?:complete|finish|cross off)\s+(?P<t>.+)$", re.I)
+_TASK_LIST_TRIGGERS = ("list my tasks", "list tasks", "what are my tasks",
+                       "my task list", "my to-do list", "my todo list",
+                       "read my tasks", "show my tasks", "what tasks",
+                       "what's on my list", "whats on my list")
+
+
+def _task_intent(text: str) -> tuple[str, str] | None:
+    """('task_add', text) | ('task_list', '') | ('task_done', spec) | None."""
+    t = text.strip().rstrip(".!?")
+    low = t.lower()
+    if any(x in low for x in _TASK_LIST_TRIGGERS):
+        return ("task_list", "")
+    m = _TASK_DONE_RE.match(t) or _TASK_DONE2_RE.match(t)
+    if m:
+        return ("task_done", m.group("t").strip())
+    m = _TASK_ADD_RE.match(t)
+    if m:
+        return ("task_add", m.group("t").strip())
+    return None
+
 # Screen control (Computer Control Loop, 2026-06-12): click/press/scroll by
 # voice. "press X" is a KEY when X is a known key name, otherwise a click
 # ("press the submit button" clicks; "press enter" presses).
@@ -362,6 +392,55 @@ def _do_websearch(query: str) -> str:
         return registry.run("web_search", query, allow_gated=True)
     except registry.ToolError as e:
         return f"I couldn't search just now, sir. ({e})"
+
+
+# Information lane: weather + news. Both are GATED tools (network); these
+# explicit triggers are the only voice path that opts them in (allow_gated=True),
+# mirroring web_search above.
+_WEATHER_TRIGGERS = ("what's the weather", "what is the weather", "whats the weather",
+                     "how's the weather", "hows the weather", "the weather",
+                     "what's the forecast", "what is the forecast", "the forecast",
+                     "weather forecast", "weather in", "weather for",
+                     "weather today", "weather tomorrow")
+_NEWS_TRIGGERS = ("what's the news", "what is the news", "whats the news",
+                  "the news", "news about", "news on", "any news", "latest news",
+                  "headlines", "give me the news", "catch me up on the news")
+_TAIL_FILLER = re.compile(r"\s+(today|tomorrow|right now|now|please|currently)$", re.I)
+
+
+def _weather_query(text: str) -> str | None:
+    """Return a location ('' = default/WEATHER_LOCATION) if `text` asks for
+    weather, else None."""
+    t = text.strip().rstrip(".!?")
+    if not any(p in t.lower() for p in _WEATHER_TRIGGERS):
+        return None
+    m = re.search(r"\b(?:in|for)\s+(.+)$", t, re.I)
+    loc = m.group(1).strip() if m else ""
+    return _TAIL_FILLER.sub("", loc).strip()
+
+
+def _news_query(text: str) -> str | None:
+    """Return a topic ('' = default/NEWS_TOPICS) if `text` asks for news, else None."""
+    t = text.strip().rstrip(".!?")
+    if not any(p in t.lower() for p in _NEWS_TRIGGERS):
+        return None
+    m = re.search(r"\b(?:about|on|regarding)\s+(.+)$", t, re.I)
+    topic = m.group(1).strip() if m else ""
+    return _TAIL_FILLER.sub("", topic).strip()
+
+
+def _do_weather(location: str) -> str:
+    try:
+        return registry.run("weather", location, allow_gated=True)
+    except registry.ToolError as e:
+        return f"I couldn't get the weather just now, sir. ({e})"
+
+
+def _do_news(topic: str) -> str:
+    try:
+        return registry.run("news", topic, allow_gated=True)
+    except registry.ToolError as e:
+        return f"I couldn't pull the news just now, sir. ({e})"
 
 
 def _file_op(text: str) -> tuple[str, str] | None:
@@ -711,6 +790,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 is_screen_describe = any(t in t_low for t in _SCREEN_DESCRIBE_PREFIXES)
                 screen_ctl = _screen_control_intent(route_text)
                 note_req = _note_intent(route_text)
+                task_req = _task_intent(route_text)
+                weather_req = _weather_query(route_text)
+                news_req = _news_query(route_text)
                 datetime_reply = _datetime_reply(route_text)
                 learn_topic = _strip_prefix(route_text, _LEARN_PREFIXES)
                 know_topic = _strip_prefix(route_text, _KNOW_PREFIXES)
@@ -745,6 +827,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                               or is_inbox or is_index_refresh
                               or is_screen_capture or is_screen_describe
                               or screen_ctl is not None or note_req is not None
+                              or task_req is not None
+                              or weather_req is not None or news_req is not None
                               or datetime_reply is not None
                               or learn_topic is not None or know_topic is not None
                               or is_learn_progress or is_learn_resume
@@ -800,7 +884,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 elif is_calendar:
                     from copilot import google_workspace as gw
                     if gw.connected():
-                        reply = gw.calendar_today()
+                        # Gated calendar tool (explicit trigger -> allow_gated).
+                        reply = registry.run("calendar_brief", allow_gated=True)
                     else:
                         # Neil's preference: no API connected -> act like him
                         # and just open it in the browser.
@@ -809,7 +894,8 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 elif is_email:
                     from copilot import google_workspace as gw
                     if gw.connected():
-                        reply = gw.email_summary()
+                        # Gated triage tool: summarise + flag priority mail.
+                        reply = registry.run("email_triage", allow_gated=True)
                     else:
                         registry.run("browser_tab", "https://mail.google.com")
                         reply = "Google isn't linked yet, sir — opening Gmail in a tab instead."
@@ -892,6 +978,17 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                                  else registry.run(n_tool))
                     except registry.ToolError as e:
                         reply = f"I couldn't manage that note, sir. ({e})"
+                elif task_req is not None:
+                    tk_tool, tk_arg = task_req
+                    try:
+                        reply = (registry.run(tk_tool, tk_arg) if tk_arg
+                                 else registry.run(tk_tool))
+                    except registry.ToolError as e:
+                        reply = f"I couldn't manage that task, sir. ({e})"
+                elif weather_req is not None:
+                    reply = _do_weather(weather_req)
+                elif news_req is not None:
+                    reply = _do_news(news_req)
                 elif routine_reply is not None:
                     reply = routine_reply
                 else:
@@ -965,6 +1062,9 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     "screen" if (screen_ctl is not None or is_screen_capture
                                  or is_screen_describe) else
                     "notes" if note_req is not None else
+                    "tasks" if task_req is not None else
+                    "weather" if weather_req is not None else
+                    "news" if news_req is not None else
                     "desktop" if desktop_req is not None else
                     "dispatch" if _is_dispatch(_WAKE_RE.sub("", user_text.strip())) else
                     "search" if (search_query is not None or ai_req is not None) else

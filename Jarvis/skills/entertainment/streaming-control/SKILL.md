@@ -1,14 +1,23 @@
 ---
 name: streaming-control
-description: OBS scenes and start/stop the stream.
+description: Start/stop streams and switch scenes (OBS).
+tools: obs_start_stream, obs_stop_stream, obs_scene
 ---
 
 # Streaming Control
 
-OBS scenes and start/stop the stream.
+Drive OBS by REUSING the existing tools (`tools/obs.py`): `obs_start_stream`,
+`obs_stop_stream`, `obs_scene`. The Phase-3 "livestream Valorant" routine already
+chains these via the routine engine.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Safety (rule #2)
+Jarvis may drive OBS/browser around a game but NEVER sends input INTO Valorant
+(Vanguard). Starting/stopping a stream is an external-facing action — surfaced via
+explicit voice triggers, not the model's own initiative.
+
+## Failure modes (all spoken)
+- OBS not running / obs-websocket unavailable → a spoken line from `tools/obs.py`,
+  never a traceback.
 
 ## TODO
-- Flesh out the `streaming-control` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Read back live stream status (viewers/bitrate) if obs-websocket exposes it.

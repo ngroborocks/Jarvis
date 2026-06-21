@@ -1,14 +1,18 @@
 ---
 name: dispatch-manager
-description: Fire and track headless Claude Code jobs.
+description: Report on Claude jobs, the task board, and budget.
+tools: dispatch_status
 ---
 
 # Dispatch Manager
 
-Fire and track headless Claude Code jobs.
+Report the state of the heavy lane via `dispatch_status` (`tools/meta.py`), which
+REUSES `agents/dispatch.status_text`, `agents/taskboard.board_text`, and
+`agents/budget`. Read-only, in `_SAFE_TOOLS`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Failure modes (all spoken)
+- Any source unavailable is skipped; if all are, an explicit "can't read the
+  dispatch state" line — never a silent empty or a traceback.
 
 ## TODO
-- Flesh out the `dispatch-manager` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Cancel/retry a job by id (a control action → confirm-gated; needs sign-off).

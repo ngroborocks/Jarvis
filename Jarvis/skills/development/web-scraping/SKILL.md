@@ -1,14 +1,28 @@
 ---
 name: web-scraping
-description: Structured data extraction via the Playwright lane.
+description: Fetch and extract data from web pages.
+tools: browser_tab, web_search
 ---
 
 # Web Scraping
 
-Structured data extraction via the Playwright lane.
+Pull information off the web by REUSING existing tools — no new scraper:
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+- **`web_search`** (gated) for instant facts/links via the DuckDuckGo fetcher.
+- **`browser_tab`** to open a page in the real (Playwright-driven) Chrome for
+  pages that need a rendered browser.
+- For multi-page extraction, hand the job to the **smart lane** (`code_dispatch`)
+  which can drive Playwright with full logic.
+
+## Gating (rule #6)
+
+`web_search` is `gated=True` and runs only on an explicit search trigger
+(`allow_gated=True`); it is not in `_SAFE_TOOLS`. `browser_tab` opens a tab only.
+
+## Failure modes (all spoken)
+
+- No result from search → an explicit "I couldn't pull anything…" line.
+- Network error → a spoken ToolError, never a traceback.
 
 ## TODO
-- Flesh out the `web-scraping` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- A structured `extract(url, selector)` tool once a concrete recurring need exists.

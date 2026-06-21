@@ -1,14 +1,25 @@
 ---
 name: contacts
-description: Look up and remember contact details.
+description: Keep and look up a personal address book.
+tools: contact_add, contact_lookup
 ---
 
 # Contacts
 
-Look up and remember contact details.
+A personal address book in the vault (`vault/contacts.md`) via
+`tools/contacts.py`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## How it works
+- `contact_add(spec)` — add a contact; spec is `name :: detail`
+  (phone/email/note).
+- `contact_lookup(query)` — find contacts by name or detail.
+
+Local only — the current Google link is read-only Gmail/Calendar (no Contacts
+scope), so contacts live in the FORGET-protected vault and **survive FORGET-ALL**.
+
+## Failure modes (all spoken, never silent)
+- Empty / one-sided spec → asks for name + detail. No match → explicit line.
+- I/O error → a spoken ToolError, never a traceback.
 
 ## TODO
-- Flesh out the `contacts` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Optional Google Contacts sync (needs an added OAuth scope + Neil's sign-off).

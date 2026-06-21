@@ -1,14 +1,25 @@
 ---
 name: gaming
-description: Steam launch and library, and the Valorant plus OBS routine.
+description: Launch games and (optionally) check Steam stats.
+tools: app_open
 ---
 
 # Gaming
 
-Steam launch and library, and the Valorant plus OBS routine.
+Launch and switch to games by REUSING `app_open` (`tools/desktop.py` /
+`tools/launch.py`) — "open Steam", "launch <game>".
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Optional add-on (gated, needs a key)
+Steam **library / playtime** lookups use the Steam Web API and require
+`STEAM_API_KEY` (free). That's an external account call → it would register
+`gated=True` and run only on an explicit trigger. **Not built here** (no key
+wired); flagged as a gated TODO so launching works today without it.
+
+## Safety (rule #2)
+Launching Valorant is fine; Jarvis must never inject input INTO it.
+
+## Failure modes (all spoken)
+- Unknown app/game → a spoken "I couldn't find…" line from `app_open`.
 
 ## TODO
-- Flesh out the `gaming` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Gated Steam Web API tool (playtime/library) once `STEAM_API_KEY` is set.

@@ -5,14 +5,18 @@ description: Sleep tracking and general hygiene tips. Not clinical advice.
 
 # Sleep
 
-Sleep tracking and general hygiene tips. Not clinical advice.
+General sleep-hygiene information and help tracking a sleep log (Neil records his
+own nights via `journaling`/`notes`).
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `sleep` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing `journaling`/`notes` tools and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**General information only — NOT sleep-medicine diagnosis or treatment.** May
+explain general sleep-hygiene concepts and organize a log. Must NOT diagnose
+insomnia/apnea or other disorders, recommend sleep medications or doses, or
+interpret a sleep study clinically. Persistent problems → defer to a doctor.

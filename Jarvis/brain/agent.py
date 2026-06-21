@@ -38,8 +38,22 @@ _SAFE_TOOLS = (
     "screen_click",         # its HANDS — vision-located click (danger targets
                             # confirm-gate inside the tool)
     "note_add", "note_read",  # real notes — kills the "note added" confab
+    "task_add", "task_list", "task_done",  # to-dos in the vault (tasks.md)
+    "journal_add", "journal_read",         # dated vault journal (append/read)
+    "reminder_add", "reminder_list",       # vault reminders (alerting deferred)
+    "flashcard_add", "flashcard_quiz",     # vault flashcard deck (append/review)
+    "contact_add", "contact_lookup",       # vault address book (append/lookup)
+    "daily_brief",          # read-only morning rollup (news/weather are GATED,
+                            # so they are NOT here — reached via explicit triggers)
     "vault_search", "vault_read", "vault_recall",  # tier-three memory, local
                             # file-only reads (no API escalation — see vault_tools)
+    "regex_test",           # offline regex sandbox (stdlib re; no network/spend)
+    "calculate",            # safe AST arithmetic (no eval; offline)
+    "dispatch_status", "skill_list", "usage_report", "self_check",
+    "vault_review",         # read-only self-introspection (meta tools)
+    "system_stats", "gpu_status", "process_list",  # read-only local telemetry
+    "network_info",         # read-only hostname + local IP (no traffic)
+    "clipboard_read",       # read clipboard (set is excluded — explicit trigger)
     "obs_start_stream", "obs_stop_stream", "obs_scene",
 )
 
@@ -52,7 +66,12 @@ _ARG_NAME = {
     "file_search": "query", "file_open": "path", "file_read": "path",
     "folder_list": "path", "obs_scene": "name", "screen_click": "target",
     "note_add": "text",
+    "task_add": "text", "task_done": "spec",
+    "journal_add": "text", "reminder_add": "text", "flashcard_add": "spec",
+    "skill_list": "query", "contact_add": "spec", "contact_lookup": "query",
+    "calculate": "expr",
     "vault_search": "query", "vault_read": "name", "vault_recall": "query",
+    "regex_test": "spec",
 }
 
 _MAX_CALLS = 3            # per turn — a confused model can't rampage

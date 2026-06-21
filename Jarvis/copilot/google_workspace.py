@@ -64,58 +64,84 @@ def _creds():
     return creds
 
 
-def calendar_today() -> str:
-    """Spoken summary of today's remaining calendar events."""
-    try:
-        creds = _creds()
-    except NotConnected as e:
-        return str(e)
+def upcoming_events(hours: int = 18, max_n: int = 8) -> list[dict]:
+    """Structured list of upcoming calendar events. Raises NotConnected if no creds.
+
+    Single Google-Calendar fetch boundary — the spoken summary and any future
+    skill (calendar brief, day planning) build on this so the API code lives in
+    one place. Each item: {"when": "3:00 PM"|"all day", "summary": str}.
+    """
+    creds = _creds()
     from googleapiclient.discovery import build
     svc = build("calendar", "v3", credentials=creds, cache_discovery=False)
     now = datetime.now(timezone.utc)
-    end = (now + timedelta(hours=18))
-    events = svc.events().list(
+    end = (now + timedelta(hours=hours))
+    items = svc.events().list(
         calendarId="primary", timeMin=now.isoformat(),
         timeMax=end.isoformat(), singleEvents=True,
-        orderBy="startTime", maxResults=8).execute().get("items", [])
-    if not events:
-        return "Nothing on the calendar for the rest of the day, sir."
-    bits = []
-    for ev in events:
+        orderBy="startTime", maxResults=max_n).execute().get("items", [])
+    events = []
+    for ev in items:
         start = ev["start"].get("dateTime", ev["start"].get("date", ""))
         try:
-            hhmm = datetime.fromisoformat(start).astimezone().strftime(
+            when = datetime.fromisoformat(start).astimezone().strftime(
                 "%I:%M %p").lstrip("0")
         except ValueError:
-            hhmm = "all day"
-        bits.append(f"{hhmm}: {ev.get('summary', '(untitled)')}")
+            when = "all day"
+        events.append({"when": when, "summary": ev.get("summary", "(untitled)")})
+    return events
+
+
+def calendar_today() -> str:
+    """Spoken summary of today's remaining calendar events."""
+    try:
+        events = upcoming_events()
+    except NotConnected as e:
+        return str(e)
+    if not events:
+        return "Nothing on the calendar for the rest of the day, sir."
+    bits = [f"{e['when']}: {e['summary']}" for e in events]
     return f"Coming up, sir: {'; '.join(bits)}."
 
 
-def email_summary(max_n: int = 5) -> str:
-    """Spoken summary of recent unread inbox messages (read-only)."""
-    try:
-        creds = _creds()
-    except NotConnected as e:
-        return str(e)
+def unread_messages(max_n: int = 5) -> dict:
+    """Structured unread inbox. Raises NotConnected if no creds.
+
+    Single Gmail fetch boundary — both the plain summary and the triage skill
+    consume this so the API code is not duplicated. Returns
+    {"messages": [{"sender", "email", "subject"}, ...], "total": int}.
+    """
+    creds = _creds()
     from googleapiclient.discovery import build
     svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
     resp = svc.users().messages().list(
         userId="me", labelIds=["INBOX", "UNREAD"], maxResults=max_n).execute()
-    msgs = resp.get("messages", [])
-    if not msgs:
-        return "Inbox is clear, sir — no unread mail."
-    bits = []
-    for m in msgs:
+    out = []
+    for m in resp.get("messages", []):
         full = svc.users().messages().get(
             userId="me", id=m["id"], format="metadata",
             metadataHeaders=["From", "Subject"]).execute()
         hdrs = {h["name"]: h["value"]
                 for h in full.get("payload", {}).get("headers", [])}
-        sender = hdrs.get("From", "?").split("<")[0].strip().strip('"')
-        bits.append(f"{sender}: {hdrs.get('Subject', '(no subject)')}")
-    n = resp.get("resultSizeEstimate", len(msgs))
-    return f"{n} unread, sir. Latest: {'; '.join(bits)}."
+        from_raw = hdrs.get("From", "?")
+        sender = from_raw.split("<")[0].strip().strip('"')
+        email = from_raw.split("<")[-1].rstrip(">").strip() if "<" in from_raw else from_raw
+        out.append({"sender": sender or email, "email": email,
+                    "subject": hdrs.get("Subject", "(no subject)")})
+    return {"messages": out, "total": resp.get("resultSizeEstimate", len(out))}
+
+
+def email_summary(max_n: int = 5) -> str:
+    """Spoken summary of recent unread inbox messages (read-only)."""
+    try:
+        data = unread_messages(max_n)
+    except NotConnected as e:
+        return str(e)
+    msgs = data["messages"]
+    if not msgs:
+        return "Inbox is clear, sir — no unread mail."
+    bits = [f"{m['sender']}: {m['subject']}" for m in msgs]
+    return f"{data['total']} unread, sir. Latest: {'; '.join(bits)}."
 
 
 def connected() -> bool:

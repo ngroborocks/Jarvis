@@ -1,14 +1,17 @@
 ---
 name: skill-manager
-description: Add, edit, and list skills.
+description: List and search the skill catalogue.
+tools: skill_list
 ---
 
 # Skill Manager
 
-Add, edit, and list skills.
+Answer "what can you do?" via `skill_list` (`tools/meta.py`), reading
+`skills/registry.py`. With no argument it summarises branches + counts; with a
+query it searches names/descriptions/branches. Read-only, in `_SAFE_TOOLS`.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Failure modes (all spoken)
+- No catalogue / no match → an explicit spoken line, never silent.
 
 ## TODO
-- Flesh out the `skill-manager` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Enable/disable a skill at runtime (a state change → confirm-gated).

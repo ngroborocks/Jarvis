@@ -30,6 +30,7 @@ class Skill:
     description: str
     branch: str
     path: Path
+    tools: tuple[str, ...] = ()      # registry tools backing a fleshed-out skill
 
     def load(self) -> str:
         """Read the full SKILL.md body on demand (lazy-load)."""
@@ -58,11 +59,13 @@ def discover() -> dict[str, Skill]:
     for skill_md in sorted(SKILLS_DIR.glob("*/*/SKILL.md")):
         fm = parse_frontmatter(skill_md.read_text(encoding="utf-8"))
         name = fm.get("name") or skill_md.parent.name
+        tools = tuple(t.strip() for t in fm.get("tools", "").split(",") if t.strip())
         out[name] = Skill(
             name=name,
             description=fm.get("description", ""),
             branch=skill_md.parent.parent.name,
             path=skill_md,
+            tools=tools,
         )
     return out
 

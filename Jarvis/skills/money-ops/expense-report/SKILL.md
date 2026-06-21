@@ -5,14 +5,17 @@ description: Categorize and total expenses. Information and organization only, n
 
 # Expense Report
 
-Categorize and total expenses. Information and organization only, not financial advice.
+Categorize and total expenses from data Neil provides, and organize a summary.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
-
-## TODO
-- Flesh out the `expense-report` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+## How it's handled
+Information and organization only, via the **brain/smart lane**. Neil can record
+his own entries with the existing `journaling`/`notes` tools and ask Jarvis to
+read them back or explain general concepts. There is deliberately **no
+domain-action tool** here — see Boundaries.
 
 ## Boundaries
 
-This skill surfaces and organizes information only. It does not diagnose, prescribe, give financial or legal advice, or perform offensive security actions. For decisions that matter, it defers to a qualified professional.
+**Information and organization only — NOT financial, tax, or accounting advice.**
+May sort, total, and summarize figures Neil supplies. Must NOT file taxes, advise
+on deductions/structuring as a professional, move money, or make financial
+recommendations. Tax/accounting decisions → defer to an accountant.

@@ -1,14 +1,22 @@
 ---
 name: meeting-notes
-description: Transcribe, summarize, and extract action items.
+description: Capture and summarise meeting notes.
+tools: note_add, note_read, transcribe_file
 ---
 
 # Meeting Notes
 
-Transcribe, summarize, and extract action items.
+Capture meeting notes by REUSING existing tools — no new store:
+- `note_add` / `note_read` — jot and read notes (vault-backed, tagged `note`).
+- `transcribe_file` — turn a recorded meeting (audio file) into text, which the
+  smart lane then summarises into action items.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## FORGET-ALL
+Notes live in the FORGET-protected vault → meeting notes **survive FORGET-ALL**.
+
+## Failure modes (all spoken)
+- Inherited from `note_add`/`transcribe_file` — explicit spoken lines (missing
+  file, empty, etc.); never silent, never a traceback.
 
 ## TODO
-- Flesh out the `meeting-notes` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- One-shot "summarise this transcript into action items + owners" helper.

@@ -1,14 +1,25 @@
 ---
 name: smart-home
-description: Control lights, thermostat, and plugs.
+description: Control smart-home devices. (DEFERRED — needs a hub + write scope.)
 ---
 
 # Smart Home
 
-Control lights, thermostat, and plugs.
+Control smart-home devices (lights, plugs, thermostat) by voice.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Status: DEFERRED — external write scope, no integration wired
+
+Controlling a device is an external **WRITE** and needs a hub/platform
+integration (Home Assistant, SmartThings, Hue, etc.) plus credentials — none is
+configured. Per the batch rules this is **not built unattended**; it's flagged as
+a confirm-gated TODO.
+
+When built it must: register `gated=True`, stay out of `_SAFE_TOOLS`, run only via
+explicit triggers, and put any irreversible/physical action (locks, garage,
+heating) behind the **confirm gate**.
+
+Until then Jarvis does NOT control smart-home devices.
 
 ## TODO
-- Flesh out the `smart-home` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Integrate a hub (e.g. Home Assistant REST) behind a gated, confirm-gated tool
+  (needs Neil's setup + sign-off).

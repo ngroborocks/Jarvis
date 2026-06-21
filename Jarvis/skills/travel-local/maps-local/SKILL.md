@@ -1,14 +1,20 @@
 ---
 name: maps-local
-description: Find places and directions.
+description: Find places and directions; open maps.
+tools: browser_tab, web_search
 ---
 
-# Maps Local
+# Maps & Local
 
-Find places and directions.
+Find places, directions, and nearby options by REUSING existing tools:
+- `browser_tab` to open Google/Apple Maps for a place or route.
+- `web_search` (gated) for "best X near Y" / opening-hours style lookups.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Gating (rule #6)
+`web_search` is gated (explicit trigger); `browser_tab` opens a tab only.
+
+## Failure modes (all spoken)
+- No result → an explicit spoken line from `web_search`; never silent.
 
 ## TODO
-- Flesh out the `maps-local` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- A gated geocoding/places tool if Neil wants structured results read aloud.

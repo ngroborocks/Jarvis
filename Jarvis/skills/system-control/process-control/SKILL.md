@@ -1,14 +1,24 @@
 ---
 name: process-control
-description: Launch and kill apps and manage windows.
+description: List running processes by memory. (Kill = deferred.)
+tools: process_list
 ---
 
 # Process Control
 
-Launch and kill apps and manage windows.
+List the heaviest running processes via `process_list` (psutil, read-only).
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Deferred: killing / renicing processes (destructive scope)
+
+Terminating or renicing a process can lose unsaved work or destabilise the
+machine — a **destructive scope**. It is NOT built unattended. When built it must
+go behind the **confirm gate** (`tools/confirm.py`), register `gated=True`, stay
+out of `_SAFE_TOOLS`, and refuse anything in the protected Jarvis process tree
+(rule #8). For now this skill only READS.
+
+## Failure modes (all spoken)
+- `psutil` missing → explicit spoken line.
+- No readable processes → "I couldn't read any processes, sir."
 
 ## TODO
-- Flesh out the `process-control` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Confirm-gated `process_kill(name)` (needs Neil's sign-off).

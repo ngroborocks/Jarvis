@@ -1,14 +1,25 @@
 ---
 name: summarize-url
-description: Fetch and condense any link.
+description: Fetch a web page and summarize it (gated).
+tools: summarize_url
 ---
 
-# Summarize Url
+# Summarize URL
 
-Fetch and condense any link.
+Give Jarvis a link and get a short spoken summary. Backed by
+`tools/summarize_url.py`, which REUSES the research fetcher
+(`researcher._fetch_url` / `_strip_html`) and the local model — no new HTTP, no
+new model, no Claude spend.
 
-**Status:** stub - the smart lane (Claude) handles this skill until a local specialist is distilled. See jarvis_skill_catalog.md.
+## Gating (rule #6)
+Makes a network request, so `summarize_url` is `gated=True`, NOT in `_SAFE_TOOLS`,
+and runs only via the explicit "summarize this link" trigger.
+
+## Failure modes (all spoken, never silent)
+- No URL → asks which link. Bad/again-unfetchable URL → spoken ToolError.
+- Empty/too-thin page → "There was nothing readable on that page, sir."
+- Model down → "I fetched it, sir, but couldn't reach the model to summarize."
+- Empty summary → an explicit "came back empty" line.
 
 ## TODO
-- Flesh out the `summarize-url` skill logic and any tool wiring.
-- Decide distillation candidacy once usage data exists (see `usage-report`).
+- Cache the fetched text as a `vault/raw/` note so follow-up questions are free.
