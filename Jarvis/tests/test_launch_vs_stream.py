@@ -95,39 +95,53 @@ def test_buggy_seed_is_migrated_but_user_edits_are_not():
         os.path.exists(path) and os.unlink(path)
 
 
-def test_twitch_fails_honestly_when_unconfigured():
-    from tools import registry, bootstrap
+def _set_twitch(channel, url):
+    """Set the Twitch config attrs DIRECTLY (deterministic). Avoids reloading
+    config, which re-runs load_dotenv and repopulates from the real .env — the
+    brittleness that made these env-dependent."""
+    from tools import config as cfg
+    cfg.TWITCH_CHANNEL = channel
+    cfg._TWITCH_CHAT_URL_OVERRIDE = url
+
+
+def test_twitch_fails_honestly_only_when_neither_set():
+    from tools import config as cfg, browser, registry, bootstrap
     bootstrap.register_all()
-    # No channel configured.
-    os.environ.pop("JARVIS_TWITCH_CHANNEL", None)
-    os.environ.pop("TWITCH_CHAT_URL", None)
-    import tools.config as cfg
-    importlib.reload(cfg)
-    import tools.browser as browser
-    importlib.reload(browser)
+    saved = (cfg.TWITCH_CHANNEL, cfg._TWITCH_CHAT_URL_OVERRIDE)
     try:
-        browser._open_twitch_chat()
-        assert False, "should have raised when no channel configured"
-    except registry.ToolError as e:
-        assert "no twitch channel configured" in str(e).lower(), str(e)
-    print("ok  open_twitch_chat fails honestly with no channel (no placeholder)")
+        _set_twitch("", "")                       # neither var configured
+        try:
+            browser._open_twitch_chat()
+            assert False, "should have raised when neither channel nor URL is set"
+        except registry.ToolError as e:
+            assert "twitch" in str(e).lower(), str(e)
+        # A leftover ".../CHANNEL/chat" placeholder is still treated as unconfigured.
+        _set_twitch("", "https://www.twitch.tv/popout/CHANNEL/chat")
+        assert cfg.twitch_chat_url() == "", cfg.twitch_chat_url()
+    finally:
+        cfg.TWITCH_CHANNEL, cfg._TWITCH_CHAT_URL_OVERRIDE = saved
+    print("ok  twitch fails honestly ONLY when neither var set (placeholder ignored)")
 
 
-def test_twitch_url_built_from_channel():
-    os.environ["JARVIS_TWITCH_CHANNEL"] = "mickbird"
-    os.environ.pop("TWITCH_CHAT_URL", None)
-    import tools.config as cfg
-    importlib.reload(cfg)
-    assert cfg.twitch_chat_url() == "https://www.twitch.tv/popout/mickbird/chat", \
-        cfg.twitch_chat_url()
-    # A leftover CHANNEL placeholder override is treated as unconfigured.
-    os.environ["TWITCH_CHAT_URL"] = "https://www.twitch.tv/popout/CHANNEL/chat"
-    importlib.reload(cfg)
-    assert cfg.twitch_chat_url() == "https://www.twitch.tv/popout/mickbird/chat"
-    os.environ.pop("JARVIS_TWITCH_CHANNEL", None)
-    os.environ.pop("TWITCH_CHAT_URL", None)
-    importlib.reload(cfg)
-    print("ok  twitch_chat_url built from channel; 'CHANNEL' placeholder ignored")
+def test_twitch_channel_resolves_from_either_var():
+    from tools import config as cfg
+    saved = (cfg.TWITCH_CHANNEL, cfg._TWITCH_CHAT_URL_OVERRIDE)
+    try:
+        # B2 spec: with ONLY TWITCH_CHAT_URL set, the channel resolves -> no
+        # "not configured".
+        _set_twitch("", "https://www.twitch.tv/popout/chonkycookiesir/chat")
+        assert cfg.twitch_channel() == "chonkycookiesir", cfg.twitch_channel()
+        assert cfg.twitch_chat_url() == "https://www.twitch.tv/popout/chonkycookiesir/chat"
+        # A plain "twitch.tv/<name>" URL also yields the channel.
+        _set_twitch("", "https://twitch.tv/chonkycookiesir")
+        assert cfg.twitch_channel() == "chonkycookiesir"
+        # JARVIS_TWITCH_CHANNEL is preferred when both are present.
+        _set_twitch("explicitname", "https://www.twitch.tv/popout/other/chat")
+        assert cfg.twitch_channel() == "explicitname"
+        assert cfg.twitch_chat_url() == "https://www.twitch.tv/popout/explicitname/chat"
+    finally:
+        cfg.TWITCH_CHANNEL, cfg._TWITCH_CHAT_URL_OVERRIDE = saved
+    print("ok  channel resolves from JARVIS_TWITCH_CHANNEL OR parsed TWITCH_CHAT_URL")
 
 
 _TESTS = [
@@ -135,8 +149,8 @@ _TESTS = [
     test_stream_routine_runs_the_chain,
     test_match_resolves_launch_and_stream_distinctly,
     test_buggy_seed_is_migrated_but_user_edits_are_not,
-    test_twitch_fails_honestly_when_unconfigured,
-    test_twitch_url_built_from_channel,
+    test_twitch_fails_honestly_only_when_neither_set,
+    test_twitch_channel_resolves_from_either_var,
 ]
 
 if __name__ == "__main__":

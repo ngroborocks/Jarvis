@@ -96,7 +96,8 @@ def _open_twitch_chat() -> str:
         # No real channel configured — fail honestly rather than opening the
         # old ".../CHANNEL/chat" placeholder (which loads nothing).
         raise registry.ToolError(
-            "no Twitch channel configured, sir — set JARVIS_TWITCH_CHANNEL in .env")
+            "no Twitch channel configured, sir — set JARVIS_TWITCH_CHANNEL or "
+            "TWITCH_CHAT_URL in .env")
     return _open_url(url)
 
 

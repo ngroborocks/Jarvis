@@ -6,6 +6,7 @@ external-tool knob lives here so the tool modules stay clean and swappable.
 """
 
 import os
+import re
 
 try:
     from dotenv import load_dotenv
@@ -42,13 +43,35 @@ BROWSER_HEADLESS = _get("BROWSER_HEADLESS", "false").strip().lower() == "true"
 TWITCH_CHANNEL = _get("JARVIS_TWITCH_CHANNEL", "").strip()
 _TWITCH_CHAT_URL_OVERRIDE = _get("TWITCH_CHAT_URL", "").strip()
 
+# Pull the channel name out of a twitch.tv URL: ".../popout/<channel>/chat" or a
+# plain "twitch.tv/<channel>". The literal "CHANNEL" placeholder is ignored.
+_TWITCH_CHANNEL_IN_URL = re.compile(r"twitch\.tv/(?:popout/)?([A-Za-z0-9_]{2,})", re.I)
+
+
+def twitch_channel() -> str:
+    """Resolve the Twitch channel NAME from EITHER source: JARVIS_TWITCH_CHANNEL
+    (preferred if set) OR parsed out of TWITCH_CHAT_URL. '' only if neither yields
+    a name — so a known channel is never wrongly reported as 'not configured'."""
+    if TWITCH_CHANNEL:
+        return TWITCH_CHANNEL
+    url = _TWITCH_CHAT_URL_OVERRIDE
+    if url and "CHANNEL" not in url:
+        m = _TWITCH_CHANNEL_IN_URL.search(url)
+        if m:
+            return m.group(1)
+    return ""
+
 
 def twitch_chat_url() -> str:
-    """Twitch chat popout URL from config, or '' if no channel is configured."""
+    """Twitch chat popout URL, or '' if no channel is configured (resolved from
+    JARVIS_TWITCH_CHANNEL or parsed from TWITCH_CHAT_URL)."""
+    ch = twitch_channel()
+    if ch:
+        return f"https://www.twitch.tv/popout/{ch}/chat"
+    # An explicit non-placeholder override we couldn't parse a channel from still
+    # opens (don't regress a custom full URL).
     if _TWITCH_CHAT_URL_OVERRIDE and "CHANNEL" not in _TWITCH_CHAT_URL_OVERRIDE:
         return _TWITCH_CHAT_URL_OVERRIDE
-    if TWITCH_CHANNEL:
-        return f"https://www.twitch.tv/popout/{TWITCH_CHANNEL}/chat"
     return ""
 
 # --- App launch ---
