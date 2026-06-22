@@ -52,13 +52,12 @@ def twitch_chat_url() -> str:
     return ""
 
 # --- App launch ---
-# Full command line to launch Valorant via the Riot Client. Adjust the path to
-# match the install. Launch ONLY — Jarvis never sends input INTO the game (rule #2).
-VALORANT_LAUNCH = _get(
-    "VALORANT_LAUNCH",
-    r"C:\Riot Games\Riot Client\RiotClientServices.exe "
-    r"--launch-product=valorant --launch-patchline=live",
-)
+# Full command line to launch Valorant via the Riot Client. Set this in .env to
+# match your install (see .env.example). NO hardcoded default: an unset value
+# makes launch_valorant fail HONESTLY rather than guess a path that may be wrong
+# or truncate. The exe path may contain spaces unquoted — launch._split_command
+# keeps it whole. Launch ONLY — Jarvis never sends input INTO the game (rule #2).
+VALORANT_LAUNCH = _get("VALORANT_LAUNCH", "")
 
 # --- Web search (GATED — rule #6) ---
 WEBSEARCH_MAX_RESULTS = int(_get("WEBSEARCH_MAX_RESULTS", "5"))
