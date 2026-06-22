@@ -371,43 +371,61 @@ def _smart_answer(text: str, web_only: bool = False) -> str | None:
     return None
 
 
-# Honesty chokepoint (live-verified 2026-06-18 on qwen3:14b). When the model
-# returns NO tool call but still NARRATES a completed action ("I've opened the
-# tab", "is now running") or fabricates research it never looked up ("the top
-# recommendation is AllRecipes, 4.8 stars"), nothing actually happened — the
-# safe tool set has no web-reading tool, so it invents instead of admitting it.
-# This replaces that confident lie with an honest admission, and (for research)
-# offers the Claude hand-off. Only fires when no tool ran this turn and the reply
-# isn't a clarifying question or already an honest "I can't".
+# Honesty chokepoint (category-based as of 2026-06-22). This runs inside
+# `if not calls:` — we already KNOW no tool ran this turn, so the reply may not
+# assert any COMPLETED ACTION or concrete EXTERNAL WORLD-STATE; if it does, that
+# claim is necessarily false. The regexes detect the CATEGORY "claims something
+# happened / exists externally," NOT a fixed list of known lies. A trailing "?"
+# does NOT excuse a leading state-claim ("OBS is primed... Shall I proceed?").
+# Self-description, opinions, comparisons of concepts, pure questions, and
+# already-honest declines pass through UNCHANGED.
+
+# Completion claims: first-person "I've / I have <did a tool action>". A BARE "I"
+# is deliberately excluded — "I found it interesting" is chit-chat, not a claim.
 _FALSE_SUCCESS_RE = re.compile(
-    r"\b(?:i'?ve|i have|i)\s+(?:just\s+|already\s+)?"
+    r"\b(?:i'?ve|i have)\s+(?:just\s+|already\s+)?"
     r"(?:opened|searched|created|added|saved|launched|started|clicked|"
     r"closed|scrolled|typed|sent|made|set up|pulled up|brought up|"
-    r"evaluated|compared|looked (?:up|over)|found)\b"
-    r"|\bin a (?:new )?tab\b"
-    r"|\bis now (?:open|running|displayed|saved|set|playing)\b", re.I)
-_RESEARCH_REQ_RE = re.compile(
-    r"\b(?:search|look (?:up|over|through)|compare|browse|research|"
-    r"find (?:me )?(?:a |an |the |some |good |me )?\w+)\b", re.I)
+    r"queued|primed|found|looked (?:up|over))\b"
+    r"|\bin a (?:new )?tab\b", re.I)
+# External-state claims: asserting the world is now in a state only a tool could
+# have produced. Adjacency (is/are + state) keeps a QUESTION about state ("is OBS
+# primed?") from matching while a CLAIM ("OBS is primed") matches.
+_STATE_CLAIM_RE = re.compile(
+    r"\bis now (?:open|running|displayed|saved|set|playing|queued|primed|"
+    r"ready|live|up)\b"
+    r"|\b(?:is|are|was) primed\b|\bprimed for\b"
+    r"|\b(?:is|are) queued\b|\bmatch is queued\b"
+    r"|\bstream (?:started|is live|is up|is now live|has started)\b"
+    r"|\bis (?:now )?live\b", re.I)
+# A WEB-research claim: comparing/searching paired with a web/page word — only
+# THEN is it suspect. A plain text comparison of two concepts is legitimate.
+_WEB_RESEARCH_CLAIM_RE = re.compile(
+    r"\b(?:compar(?:e|ed|ing)|searched|looked up|browsed|checked)\b[^.?!]*?"
+    r"\b(?:pages?|online|web|reviews?|results?|listings?|websites?)\b", re.I)
 _ALREADY_HONEST_RE = re.compile(
-    r"\b(?:can'?t|cannot|can not|don'?t have|do not have|unable|"
-    r"not able|no tool|didn'?t actually)\b", re.I)
+    r"\b(?:can'?t|cannot|can not|could ?n'?t|couldn'?t|don'?t have|"
+    r"do not have|unable|not able|no tool|didn'?t actually|wasn'?t able)\b", re.I)
 
 
 def _honesty_override(user_text: str, reply: str) -> str | None:
-    """If `reply` is a no-tool confabulation, return an honest replacement; else
-    None. Conservative: never rewrites a clarifying question or an already-honest
-    'I can't' reply, so real chat is untouched."""
+    """If `reply` asserts a completed action or external world-state when NO tool
+    ran this turn, that claim is necessarily false -> return an honest decline.
+    Otherwise None — chit-chat, opinions, concept comparisons, pure questions and
+    already-honest declines pass through UNCHANGED. `user_text` is unused: the
+    gate is purely state-based on the reply (no tool ran regardless of request)."""
     r = reply.strip()
-    if not r or r.rstrip().endswith("?"):     # a clarifying question is honest
+    if not r:
         return None
     if _ALREADY_HONEST_RE.search(r):          # already admitted it can't — leave
         return None
-    research = bool(_RESEARCH_REQ_RE.search(user_text))
-    claims = bool(_FALSE_SUCCESS_RE.search(r))
-    if not claims and not (research and len(r.split()) > 12):
+    web_research = bool(_WEB_RESEARCH_CLAIM_RE.search(r))
+    # A trailing "?" no longer exempts: a state-claim ANYWHERE is still a claim.
+    claims = bool(_FALSE_SUCCESS_RE.search(r) or _STATE_CLAIM_RE.search(r)
+                  or web_research)
+    if not claims:                            # no completion/state claim -> pass
         return None
-    if research:
+    if web_research:
         return ("I can't read and compare pages myself, sir — I can open a "
                 "search for you, or say 'Claude' and I'll hand it to the agent.")
     return ("I didn't actually do that, sir — I didn't run a tool, so nothing "
