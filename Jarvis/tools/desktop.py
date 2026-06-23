@@ -38,6 +38,12 @@ _u32 = ctypes.windll.user32
 SW_MINIMIZE, SW_RESTORE, SW_MAXIMIZE = 6, 9, 3
 WM_CLOSE = 0x0010
 
+# IsWindow(hwnd) -> is the handle still a live window? Used to VERIFY a close
+# actually happened. argtypes so a 64-bit HWND isn't truncated to c_int.
+_u32.IsWindow.argtypes = [wt.HWND]
+_u32.IsWindow.restype = wt.BOOL
+_CLOSE_VERIFY_S = 2.0           # how long to confirm a window actually went away
+
 # Rule #2 (close/input only — never poke the game's lifecycle).
 _GAME_BLOCK = re.compile(r"valorant|vanguard", re.I)
 
@@ -230,12 +236,32 @@ def _window_focus(title: str) -> str:
 
 
 def _window_close(title: str) -> str:
-    hwnd, real = _find_window(title)
+    """Close the matching window — but only CLAIM a close that ACTUALLY happened.
+    No matching window -> honest 'no window open' failure (never a fake 'Closed');
+    a match that doesn't go away in the verify window -> honest 'couldn't close'."""
+    import time
+    t = title.strip()
+    if not t:
+        raise registry.ToolError("window: empty title")
+    # Match a real, currently-open window BEFORE claiming anything happened.
+    matches = [(h, ti) for h, ti in _visible_windows() if t.lower() in ti.lower()]
+    if not matches:
+        # Nothing matched -> nothing closed. Honest failure, never a fake success.
+        raise registry.ToolError(f"There was no {t} window open to close, sir.")
+    matches.sort(key=lambda m: len(m[1]))          # main window = shortest title
+    hwnd, real = matches[0]
     if _GAME_BLOCK.search(real):
         raise registry.ToolError(
             f"Refused: I won't touch {real!r} (Vanguard — rule #2).")
-    _u32.PostMessageW(hwnd, WM_CLOSE, 0, 0)        # polite close, app may prompt
-    return f"Closed {real[:60]!r}, sir."
+    _u32.PostMessageW(hwnd, WM_CLOSE, 0, 0)        # polite close; the app may prompt
+    # WM_CLOSE is async and an app can prompt or ignore it — VERIFY the window
+    # actually went away before reporting success, else say so honestly.
+    deadline = time.time() + _CLOSE_VERIFY_S
+    while time.time() < deadline:
+        if not _u32.IsWindow(hwnd):
+            return f"Closed the {t} window, sir."
+        time.sleep(0.1)
+    raise registry.ToolError(f"I couldn't close the {t} window, sir.")
 
 
 # --------------------------------------------------------------------------- #
