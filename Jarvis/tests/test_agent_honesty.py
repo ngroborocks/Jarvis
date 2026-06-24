@@ -53,6 +53,36 @@ def test_must_pass_through_unchanged():
     print("ok  self-description / comparison / chit-chat / question / honest pass unchanged")
 
 
+def test_tense_and_progressive_action_claims_overridden():
+    """TASK 2: past tense WITHOUT a leading 'I', and present-progressive
+    in-progress claims, must now be caught (the regex was missing these)."""
+    must_override = [
+        "Running internet speed test, sir. Please wait a moment.",
+        "Closed the Valorant window.",
+        "Searching now, sir.",
+        "Opening Spotify for you now.",
+        "Downloading the file, sir.",
+    ]
+    for reply in must_override:
+        out = agent._honesty_override(_USER, reply)
+        assert out is not None, f"MUST override but passed: {reply!r}"
+        assert "closed the valorant" not in out.lower()      # no echoed false claim
+    print("ok  bare past-tense + present-progressive action claims overridden")
+
+
+def test_new_passthroughs_for_task2():
+    must_pass = [
+        "I'm a software program, not a video or computer.",
+        "Comparing merge sort and quicksort: merge sort is stable, quicksort is faster.",
+        "Shall I open a speed test site for you, sir?",
+        "I started thinking about that earlier, sir.",   # gerund, not a tool claim
+        "Looking forward to helping, sir.",              # not "looking up"
+    ]
+    for reply in must_pass:
+        assert agent._honesty_override(_USER, reply) is None, f"MUST pass but overridden: {reply!r}"
+    print("ok  software-program / comparison / question / gerund / 'looking forward' pass")
+
+
 def test_trailing_question_does_not_excuse_a_leading_claim():
     # The core fix: the first sentence lies, the last sentence is a question.
     out = agent._honesty_override(_USER, "Valorant is now running, sir. Shall I open Twitch too?")
@@ -96,6 +126,8 @@ def test_clarifying_question_and_honest_reply_untouched():
 _TESTS = [
     test_must_be_overridden_no_tool_state_claims,
     test_must_pass_through_unchanged,
+    test_tense_and_progressive_action_claims_overridden,
+    test_new_passthroughs_for_task2,
     test_trailing_question_does_not_excuse_a_leading_claim,
     test_bare_i_and_concept_compare_no_longer_false_positive,
     test_assorted_completion_claims_overridden,

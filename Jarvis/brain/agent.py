@@ -403,6 +403,22 @@ _STATE_CLAIM_RE = re.compile(
 _WEB_RESEARCH_CLAIM_RE = re.compile(
     r"\b(?:compar(?:e|ed|ing)|searched|looked up|browsed|checked)\b[^.?!]*?"
     r"\b(?:pages?|online|web|reviews?|results?|listings?|websites?)\b", re.I)
+# Action claims that LEAD a clause (start of reply or after . ! ? ; ,), with or
+# without a leading "I". Anchoring to a clause boundary keeps a verb that merely
+# appears mid-sentence in chit-chat ("I found it interesting") from matching.
+_LEAD = r"(?:^|[.!?;,]\s+)(?:i\s+)?(?:just\s+|already\s+|now\s+)?"
+# Past tense ("Closed the Valorant window", "Opened the tab") — requires a
+# determiner/object after the verb so a gerund ("started thinking") is not flagged.
+_PAST_ACTION_RE = re.compile(
+    _LEAD + r"(?:closed|opened|launched|minimi[sz]ed|maximi[sz]ed|restored|"
+    r"focused|switched|streamed|posted|downloaded|installed|started|saved|"
+    r"created)\s+(?:the|your|a|an|that|this|it|them|up\s+the)\b", re.I)
+# Present-progressive in-progress claims ("Running ... please wait", "Searching
+# now", "Loading"). Reasoning verbs (comparing/thinking) are deliberately absent.
+_PROGRESSIVE_ACTION_RE = re.compile(
+    _LEAD + r"(?:running|searching|loading|opening|launching|starting|closing|"
+    r"downloading|fetching|connecting|streaming|installing|booting|"
+    r"setting up|pulling up|bringing up|looking up|checking)\b", re.I)
 _ALREADY_HONEST_RE = re.compile(
     r"\b(?:can'?t|cannot|can not|could ?n'?t|couldn'?t|don'?t have|"
     r"do not have|unable|not able|no tool|didn'?t actually|wasn'?t able)\b", re.I)
@@ -420,8 +436,10 @@ def _honesty_override(user_text: str, reply: str) -> str | None:
     if _ALREADY_HONEST_RE.search(r):          # already admitted it can't — leave
         return None
     web_research = bool(_WEB_RESEARCH_CLAIM_RE.search(r))
-    # A trailing "?" no longer exempts: a state-claim ANYWHERE is still a claim.
+    # A trailing "?" no longer exempts: a state/action claim ANYWHERE is a claim —
+    # completed (past), in-progress (progressive), or present-state.
     claims = bool(_FALSE_SUCCESS_RE.search(r) or _STATE_CLAIM_RE.search(r)
+                  or _PAST_ACTION_RE.search(r) or _PROGRESSIVE_ACTION_RE.search(r)
                   or web_research)
     if not claims:                            # no completion/state claim -> pass
         return None
