@@ -761,6 +761,24 @@ def _say(speak, recorder, text: str) -> None:
             recorder.set_microphone(True)
 
 
+def _trace_turn(user_text: str, lane: str, reply: str) -> None:
+    """Append one fail-soft, non-blocking trace record for this turn (data
+    collection only -> vault/traces/smartlane.jsonl, gitignored). Reads the
+    turn's tool calls from the registry trace buffer; outcome is derived from the
+    real tool results, not the reply wording. Never raises into the turn."""
+    try:
+        from dispatch import trace
+        try:
+            from dispatch.model_config import MODEL_ID as _model
+        except Exception:
+            _model = "unknown"
+        trace.append_turn(heard=user_text, lane=lane, route_reason=lane,
+                          model=_model, tool_calls=registry.stop_trace(),
+                          spoken_reply=reply)
+    except Exception as e:
+        print(f"[trace] WARNING: {type(e).__name__}: {e}")
+
+
 def _make_on_done(speak, recorder):
     """Build the job-completion callback: desktop/phone notify + spoken status."""
     def on_done(result: agent_dispatch.JobResult) -> None:
@@ -863,6 +881,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             print(f"You: {user_text}")
             # Show the captured utterance and switch the orb to "processing".
             state_bus.publish(state_bus.THINKING, user_text=user_text, jarvis_text="")
+            registry.start_trace()        # record this turn's tool calls (data only)
 
             # --- special commands (no LLM call — rule #1) ---
             # Order: dispatch + reload (explicit), then routines (deterministic,
@@ -877,6 +896,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     if resolved is not None:
                         print(f"Jarvis: {resolved}")
                         state_bus.event("confirm-gate resolved")
+                        _trace_turn(user_text, "confirm", resolved)
                         _say(speak, recorder, resolved)
                         if STOP.is_set():
                             break
@@ -1222,6 +1242,7 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             # One-line turn diagnostic: which subsystem handled the utterance.
             # When "X didn't work", this line is the first thing to check.
             print(f"[turn] lane={lane}  heard={user_text[:60]!r}")
+            _trace_turn(user_text, lane, reply)     # one JSONL record per turn
             print(f"Jarvis: {reply}")
             if reply:
                 state_bus.event(f"reply: {reply[:40]}")
