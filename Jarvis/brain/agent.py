@@ -237,14 +237,15 @@ def _execute(name: str, args: dict, search_ok: bool = False,
         raw_url = str(args.get("url") or "")
         cleaned = _sanitize_url(raw_url, user_text)
         if raw_url.strip() and not cleaned:
-            # The model invented a link the user never asked for. Opening a
-            # blank tab here was the "about:blank plague" — refuse instead.
-            return ("(blocked: that link wasn't something the user asked "
-                    "for — ask which site instead of opening anything)")
+            # The model invented a URL/term the user never said (the "dropped ...
+            # nothing from user text" path). Do NOT open an invented tab and do
+            # NOT then claim progress — decline honestly instead of attempting it
+            # and getting blocked. (No browser_tab call happens: we return here.)
+            return ("I don't have a site to open for that, sir — tell me which "
+                    "site and I'll open it.")
         if not cleaned and "tab" not in user_text.lower():
-            # No URL at all and the user didn't ask for a blank tab — make
-            # the model ask rather than litter the browser.
-            return "(no site given — ask the user which site or video)"
+            # No URL at all and the user didn't ask for a blank tab.
+            return "Which site would you like me to open, sir?"
         args = {"url": cleaned}
     # Gated search tools: executable ONLY on a search-intent turn (rule #6).
     if name in _SEARCH_TOOLS:
