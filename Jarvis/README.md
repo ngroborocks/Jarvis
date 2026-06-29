@@ -470,4 +470,39 @@ From the code dir (`...\Jarvis\Jarvis`):
 .venv\Scripts\python.exe -m tests.test_working_memory   # working-memory budget
 .venv\Scripts\python.exe -m tests.test_skills           # skill registry discovery
 .venv\Scripts\python.exe -m tests.test_phase3a          # existing suite
+.venv\Scripts\python.exe -m tests.test_planner          # planner prototype (5 tests)
+```
+
+## Planner prototype — multi-step desktop tasks (Layer-1, opt-in)
+
+`agents/planner.py` is a **reasoning-only** prototype that turns a spoken
+multi-step task into a short ordered list of high-level **subgoals** (via the
+existing smart lane) and then attempts each subgoal one at a time using **only
+the existing screen tools** (`screen_describe` to perceive; `screen_click /
+type / press / scroll` to act), re-reading the screen after each action to check
+real progress.
+
+- **OFF by default** (`JARVIS_PLANNER=0`). With the flag off the module is never
+  used and Jarvis behaves exactly as today. This is **not** wired into normal
+  command routing — it's an explicit opt-in path.
+- **Honest by construction:** every action runs through the existing honesty gate
+  (`dispatch/honesty.py`), so the logged/spoken status reflects what the screen
+  and tools *actually* did. A subgoal that can't be reached → it **stops** and
+  says so ("I'm stuck at <subgoal>, the screen shows <X>, sir") — never a faked
+  completion. Even a full run reports "couldn't independently confirm" rather
+  than claiming end-to-end success.
+- **Guard rails:** hard caps (`MAX_ACTIONS_PER_SUBGOAL=5`, `MAX_SUBGOALS=8`); the
+  honesty gate runs ungated tools only (no network/account actions).
+- **Trace dataset:** each step appends `{subgoal, screen_state_summary, action,
+  real_result, progressed}` to the existing trace store at
+  `vault/traces/planner.jsonl` — the seed for a future grounded-executor layer.
+
+**Verified** (offline, mocked): plan structure, honest-stop with no fabricated
+success, flag-OFF inertness, and well-formed step traces.
+**NOT verified / out of scope:** reliable *real* on-screen execution — that needs
+the (future, data-gated) grounded executor and a live target. Don't treat this as
+"it can do the task end-to-end" yet.
+
+```powershell
+$env:JARVIS_PLANNER = "1"   # enable for an experiment (default is off)
 ```
