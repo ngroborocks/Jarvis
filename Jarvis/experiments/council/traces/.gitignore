@@ -1,0 +1,3 @@
+# Council candidate traces are local experiment data — never committed.
+*.jsonl
+!.gitignore
