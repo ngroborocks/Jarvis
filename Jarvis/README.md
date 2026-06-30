@@ -506,3 +506,40 @@ the (future, data-gated) grounded executor and a live target. Don't treat this a
 ```powershell
 $env:JARVIS_PLANNER = "1"   # enable for an experiment (default is off)
 ```
+
+## Council experiment harness (offline; `experiments/council/`)
+
+An **isolated** bench for a multi-agent planning council + a **human-graded**
+trace pipeline. It is **never imported by the running app** and is gated behind
+`JARVIS_COUNCIL` (default OFF) — flag off = zero effect on today's Jarvis.
+
+- **Reasoning roles** (`agents.py`, model call injectable, **local-model-first**):
+  *Decomposer* (task → ≤8 subgoals), *Plan Analyst* (critique + revised list),
+  *Goal Keeper* (does a step still serve the goal?), *Strategist* (propose a plan
+  modification).
+- **Mechanical Verifier** (`verifier.py`) — the linchpin. Where a real check
+  exists it returns ground truth (`file_exists`, `process_running`,
+  `window_title`, or a `tool` check via the existing honesty gate); where none is
+  possible it returns `verifiable=False, passed=None` — **never a guessed pass**.
+- **Safety Guard** (`safety.py`) — runs **before any action**; blocks irreversible
+  actions (purchase/send/delete/payment/install/…). In this harness a blocked
+  action is **logged and halted, never auto-confirmed**.
+- **Candidate traces** (`trace.py`) → `experiments/council/traces/*.jsonl`:
+  `{task, subgoal, plan, action, real_result, mechanical_verified: true|false|null,
+  one_line_summary}` (+ id/ts and human `verdict`/`notes`).
+- **Human-grading CLI**: `python -m experiments.council.review` prints traces in
+  batches of 10–20 and writes your good/bad/skip verdict back to each record. **No
+  model grades success** — a model may only *mechanically pre-sort* obvious
+  failures (clearly labelled, advisory).
+
+```powershell
+.venv\Scripts\python.exe -m tests.test_council     # 5 tests (offline, mocked)
+$env:JARVIS_COUNCIL = "1"                            # enable the bench / review CLI
+```
+
+**Verified** (offline, mocked): structured plan, verifier honesty (no guessed
+pass), safety-guard block + halt, review load/write-verdict, flag-OFF inertness.
+**NOT verified / out of scope:** end-to-end task execution — that needs a grounded
+executor *and* a human-graded dataset (which this harness exists to start
+collecting). No training/fine-tuning code; no model-as-judge; no live-Jarvis
+wiring.
