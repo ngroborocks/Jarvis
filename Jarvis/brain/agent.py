@@ -310,6 +310,13 @@ def _wants_smart_lane(text: str) -> bool:
     t = text.lower()
     if any(w in t for w in _ACTION_WORDS):
         return False                              # actions stay local
+    # Rule #6: Grok/Gemini are web-grounded, so escalating here IS web search.
+    # Gate it behind the SAME explicit-trigger words as the tool gate
+    # (_SEARCH_INTENT) — a complex turn with no search words stays fully local
+    # (falls through to the local tool loop, where search_ok is also False).
+    # This closes "no auto cloud search" without an explicit trigger.
+    if not _SEARCH_INTENT.search(text):
+        return False
     if len(text.split()) < 9:
         return False
     try:
