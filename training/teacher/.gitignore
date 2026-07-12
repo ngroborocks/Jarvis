@@ -4,3 +4,5 @@ logs_*.txt
 __pycache__/
 *.pyc
 PAUSE
+watch_state.json
+milestone_watch.log
