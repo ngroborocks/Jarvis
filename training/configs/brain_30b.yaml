@@ -1,0 +1,51 @@
+# ============================================================================
+# REAL BRAIN TRAINING CONFIG — qwen3:30b-a3b  (** DO NOT RUN YET **)
+# ============================================================================
+# GATED: the real run is blocked until honesty-verified, council/human-GRADED
+# real traces exist (see CLAUDE.md training-data discipline). Tonight there are
+# only 20 ungraded traces. This file exists so the launch command is exact and
+# ready; it must NOT be run until `dataset` below points at the graded set.
+#
+# Base: unsloth's 4-bit Qwen3-30B-A3B (MoE, 30B total / 3B active), the HF
+# counterpart of the Ollama brain `qwen3:30b-a3b` (digest ad815644918f). At
+# 4-bit it is ~16-18 GB resident + QLoRA optimiser state — fits the 5090's 32 GB.
+# Confirm the exact HF repo id is available before the run.
+# ============================================================================
+
+model: unsloth/Qwen3-30B-A3B-unsloth-bnb-4bit
+max_seq_length: 2048            # raise once VRAM headroom is confirmed on real data
+load_in_4bit: true
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+# GATED: replace with the GRADED trace set produced by format_traces.py once the
+# grading pipeline exists. Never point this at raw/ungraded or synthetic data.
+dataset: data/train_graded.jsonl
+text_field: text
+
+train:
+  num_train_epochs: 3           # real data, real epochs (not the overfit dry run)
+  max_steps: -1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 1.0e-4
+  warmup_steps: 20
+  logging_steps: 1
+  save_steps: 50
+  gradient_checkpointing: true
+  optim: adamw_8bit
+  lr_scheduler_type: linear
+  weight_decay: 0.01
+  seed: 3407
+
+masking:
+  instruction_part: "<|im_start|>user\n"
+  response_part: "<|im_start|>assistant\n"
+
+runs_dir: runs
+checkpoint_every: 50
+pause_sentinel: PAUSE
