@@ -6,13 +6,17 @@ imports Jarvis runtime internals except the read-only tool registry + honesty mo
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 # --- Paths -------------------------------------------------------------------
 TEACHER_DIR = Path(__file__).resolve().parent          # training/teacher/
 REPO_ROOT = TEACHER_DIR.parent.parent                  # repo root
 JARVIS_DIR = REPO_ROOT / "Jarvis"
-SANDBOX_DIR = TEACHER_DIR / "sandbox"
+# Sandbox MUST live OUTSIDE the Jarvis project folder: the file tools enforce
+# CLAUDE.md rule #8 (refuse any path inside the project), so an in-project sandbox
+# makes file_read/folder_list refuse. Use a dedicated dir in the OS temp area.
+SANDBOX_DIR = Path(tempfile.gettempdir()) / "jarvis_teacher_sandbox"
 SANDBOX_VAULT_DIR = SANDBOX_DIR / "vault"
 TRACES_DIR = JARVIS_DIR / "vault" / "traces"
 SEED_JSONL = TEACHER_DIR / "seed_tasks.jsonl"
