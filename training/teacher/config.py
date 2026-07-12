@@ -21,8 +21,14 @@ SANDBOX_VAULT_DIR = SANDBOX_DIR / "vault"
 TRACES_DIR = JARVIS_DIR / "vault" / "traces"
 SEED_JSONL = TEACHER_DIR / "seed_tasks.jsonl"
 SEED_MD = TEACHER_DIR / "seed_tasks.md"
+SEED_JSONL_B2 = TEACHER_DIR / "seed_tasks_batch2.jsonl"
+RAW_CACHE_DIR = TEACHER_DIR / "raw_cache"              # FIREWALL: gitignored raw pulls
+SOURCES_DIR = TEACHER_DIR / "sources"
 PROGRESS_DIR = TEACHER_DIR / "progress"                # per-leg completed-id state
 PAUSE_SENTINEL = TEACHER_DIR / "PAUSE"
+
+# Trace-file prefix (bumped per batch). Batch #2:
+TRACE_PREFIX = "teacher_batch2_"
 
 # --- Providers / models (both via OpenRouter; no ANTHROPIC_API_KEY available) --
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
