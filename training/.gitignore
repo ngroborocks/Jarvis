@@ -24,5 +24,9 @@ __pycache__/
 # PAUSE sentinel / transient daemon state
 /PAUSE
 
+# Real-trace-derived training data: mirrors the vault trace gitignore (private
+# user utterances). The THROWAWAY synthetic set carries no private data and IS tracked.
+data/train.jsonl
+
 # Kept intentionally (tracked): scripts/, configs/, data/*.jsonl, logs/*.txt|*.log,
 # REPORT.md, requirements-lock.txt, and the *.py source.
