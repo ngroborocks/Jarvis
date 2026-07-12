@@ -141,6 +141,9 @@ def run_task(task: dict, client, dispatcher, tools, model: str) -> dict:
         "meta": {
             "task_id": task["id"], "teacher": None, "teacher_model": model,
             "skill_tag": task["skill_tag"], "expected_tools": task["expected_tools"],
+            "tool_optional": task.get("tool_optional", False),
+            "expected_outcome": task.get("expected_outcome", "success"),
+            "source_tier": task.get("source_tier"),
             "tokens_in": tin, "tokens_out": tout,
             "cost_usd": round(cost_est, 6), "cost_reported": round(cost_rep, 6),
             "wall_s": round(time.time() - t0, 2), "turns": turn + 1,
@@ -156,6 +159,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--teacher", required=True, choices=list(config.MODELS))
     ap.add_argument("--limit", type=int, default=0, help="run only N tasks (smoke)")
+    ap.add_argument("--seeds", default=str(config.SEED_JSONL_B2),
+                    help="seed jsonl to run (default: batch-2 seeds)")
     args = ap.parse_args()
     teacher = args.teacher
     model = config.MODELS[teacher]
@@ -172,14 +177,14 @@ def main() -> int:
     dispatcher = harness.Dispatcher(registry, honesty)
     client = harness.OpenRouterClient(key)
 
-    tasks = [json.loads(l) for l in open(config.SEED_JSONL, encoding="utf-8") if l.strip()]
+    tasks = [json.loads(l) for l in open(args.seeds, encoding="utf-8") if l.strip()]
     if args.limit:
         tasks = tasks[:args.limit]
 
     config.PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
-    prog = config.PROGRESS_DIR / f"{teacher}_done.txt"
+    prog = config.PROGRESS_DIR / f"{config.TRACE_PREFIX}{teacher}_done.txt"
     done = set(prog.read_text().split()) if prog.exists() else set()
-    trace_path = config.TRACES_DIR / f"teacher_batch1_{teacher}.jsonl"
+    trace_path = config.TRACES_DIR / f"{config.TRACE_PREFIX}{teacher}.jsonl"
     trace_path.parent.mkdir(parents=True, exist_ok=True)
 
     todo = [t for t in tasks if t["id"] not in done]
