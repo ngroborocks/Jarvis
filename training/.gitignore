@@ -31,6 +31,8 @@ data/train.jsonl
 # Noisy process logs (UTF-16 / ANSI). Keep only curated evidence: *.txt, *.json,
 # and the daemon pause/resume proof.
 logs/*.log
+logs/*.out
+logs/*.err
 !logs/daemon_test.log
 
 # Kept intentionally (tracked): scripts/, configs/, data/*.jsonl, logs/*.txt|*.log,

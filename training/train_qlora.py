@@ -193,10 +193,11 @@ def run(cfg: Config, *, resume: str | None = None,
     for cb in (extra_callbacks or []):
         trainer.add_callback(cb)
 
-    # Train.
+    # Train. When resuming, output_dir == resume_dir, so True makes the Trainer
+    # pick up the last checkpoint-* inside it.
     t0 = time.time()
     train_out = trainer.train(
-        resume_from_checkpoint=str(resume_dir) if resume_dir is not None else None)
+        resume_from_checkpoint=True if resume_dir is not None else None)
     runtime = time.time() - t0
 
     # Always leave a final adapter checkpoint on disk.
