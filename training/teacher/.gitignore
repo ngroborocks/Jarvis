@@ -7,3 +7,8 @@ PAUSE
 raw_cache/
 watch_state.json
 milestone_watch.log
+seeds_t1.jsonl
+seeds_t2.jsonl
+seeds_t3.jsonl
+seeds_authored.jsonl
+skill_gap.json
