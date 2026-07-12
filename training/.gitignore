@@ -28,5 +28,10 @@ __pycache__/
 # user utterances). The THROWAWAY synthetic set carries no private data and IS tracked.
 data/train.jsonl
 
+# Noisy process logs (UTF-16 / ANSI). Keep only curated evidence: *.txt, *.json,
+# and the daemon pause/resume proof.
+logs/*.log
+!logs/daemon_test.log
+
 # Kept intentionally (tracked): scripts/, configs/, data/*.jsonl, logs/*.txt|*.log,
 # REPORT.md, requirements-lock.txt, and the *.py source.
