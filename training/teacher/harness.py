@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -207,6 +208,10 @@ class TeacherAPIError(Exception):
     pass
 
 
+class TeacherCreditError(TeacherAPIError):
+    """Non-retryable auth/credit failure (HTTP 401/402/403) — halt the leg."""
+
+
 class OpenRouterClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
@@ -236,15 +241,19 @@ class OpenRouterClient:
                     data = json.loads(r.read().decode("utf-8"))
                 if "error" in data:
                     raise TeacherAPIError(str(data["error"]))
-                choice = data["choices"][0]["message"]
-                usage = data.get("usage", {}) or {}
-                return choice, usage
+                return data["choices"][0]["message"], (data.get("usage") or {})
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 402, 403):        # auth/credit -> non-retryable
+                    raise TeacherCreditError(f"HTTP {e.code} {e.reason} "
+                                             "(OpenRouter credit/auth)")
+                err = f"HTTP {e.code} {e.reason}"
             except Exception as e:  # noqa: BLE001
-                consecutive += 1
-                print(f"[api] failure {consecutive} (attempt {attempts}): {e}")
-                if consecutive >= config.API_RETRY_CONSECUTIVE:
-                    if attempts > config.API_RETRY_CONSECUTIVE:  # already waited+retried
-                        raise TeacherAPIError(f"API exhausted: {e}")
-                    print(f"[api] waiting {config.API_RETRY_WAIT_S}s before retry")
-                    time.sleep(config.API_RETRY_WAIT_S)
-                    consecutive = 0
+                err = str(e)
+            consecutive += 1
+            print(f"[api] failure {consecutive} (attempt {attempts}): {err}")
+            if consecutive >= config.API_RETRY_CONSECUTIVE:
+                if attempts > 2 * config.API_RETRY_CONSECUTIVE:  # waited + retried
+                    raise TeacherAPIError(f"API exhausted: {err}")
+                print(f"[api] waiting {config.API_RETRY_WAIT_S}s before retry")
+                time.sleep(config.API_RETRY_WAIT_S)
+                consecutive = 0

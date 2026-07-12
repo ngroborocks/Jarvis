@@ -1,3 +1,6 @@
 sandbox/
+progress/
+logs_*.txt
 __pycache__/
 *.pyc
+PAUSE

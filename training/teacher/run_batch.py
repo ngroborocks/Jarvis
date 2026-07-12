@@ -87,6 +87,8 @@ def run_task(task: dict, client, dispatcher, tools, model: str) -> dict:
             break
         try:
             msg, usage = client.chat(model, messages, tools)
+        except harness.TeacherCreditError:
+            raise                                    # bubble up: halt the whole leg
         except harness.TeacherAPIError as e:
             failed = True
             fail_reason = f"api: {e}"
@@ -194,7 +196,16 @@ def main() -> int:
             return 0
 
         print(f"[batch] {teacher} {task['id']} ({i}/{len(todo)}): {task['prompt'][:60]}")
-        rec = run_task(task, client, dispatcher, tools, model)
+        try:
+            rec = run_task(task, client, dispatcher, tools, model)
+        except harness.TeacherCreditError as e:
+            # No credit/auth: halt the leg WITHOUT marking this task done, so a
+            # resume (once credit is added) picks up cleanly from here.
+            harness.notify("Teacher batch", f"HALTED {teacher} at {task['id']}: {e}. "
+                           f"{completed} tasks done this run. Add OpenRouter credit "
+                           "and re-run to resume.", tags="rotating_light")
+            print(f"[batch] credit/auth halt at {task['id']}: {e}")
+            return 0
         rec["meta"]["teacher"] = teacher
         with open(trace_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
