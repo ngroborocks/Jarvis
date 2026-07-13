@@ -124,11 +124,17 @@ def run(cfg: Config, *, resume: str | None = None,
         print(f"[train] fresh run: {run_dir}")
 
     # Model + LoRA.
+    _fp_kwargs = {}
+    if cfg.get("use_exact_model_name"):
+        # load the pre-quantized 4-bit repo AS-IS (skip Unsloth's fp16+dynamic-quant
+        # remap) — required on RAM-limited machines that can't materialise the fp16 base
+        _fp_kwargs["use_exact_model_name"] = True
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=cfg["model"],
         max_seq_length=cfg["max_seq_length"],
         load_in_4bit=cfg.get("load_in_4bit", True),
         dtype=None,                                  # auto: bf16 on Blackwell
+        **_fp_kwargs,
     )
     lcfg = cfg["lora"]
     model = FastLanguageModel.get_peft_model(

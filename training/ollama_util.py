@@ -55,9 +55,13 @@ def free_vram() -> dict:
     return {"ps_before": before, "stopped": stopped, "ps_after": ps()}
 
 
+_ALLOWED_TAG_PREFIXES = ("dryrun-", "jarvis-brain-")
+
+
 def create(tag: str, modelfile: str) -> subprocess.CompletedProcess:
-    if not tag.startswith("dryrun-"):
-        raise ValueError(f"refusing to create non-dryrun tag: {tag!r}")
+    # Only ever CREATE new dryrun-*/jarvis-brain-* tags; never an existing model name.
+    if not tag.startswith(_ALLOWED_TAG_PREFIXES):
+        raise ValueError(f"refusing to create tag {tag!r} (not dryrun-/jarvis-brain-)")
     return subprocess.run([_ollama(), "create", tag, "-f", modelfile],
                           capture_output=True, text=True, timeout=1800, **_ENC)
 
