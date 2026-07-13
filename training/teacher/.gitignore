@@ -14,3 +14,8 @@ seeds_authored.jsonl
 skill_gap.json
 clarify_seeds.jsonl
 graded_promptv2clarify.jsonl
+seeds_selfinstruct.jsonl
+seeds_t1b.jsonl
+seeds_t6.jsonl
+seeds_t7.jsonl
+seeds_authored_b3.jsonl

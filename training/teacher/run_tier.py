@@ -22,6 +22,9 @@ TIERS = {
     "t1": "sources.tier1_massive",
     "t2": "sources.tier2_templates",
     "t3": "sources.tier3_reddit",
+    "t1b": "sources.tier1b_massive_unsampled",
+    "t6": "sources.tier6_smartlane",
+    "t7": "sources.tier7_web",
 }
 
 
