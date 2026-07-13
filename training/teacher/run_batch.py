@@ -21,17 +21,47 @@ import harness
 
 harness.prepare_env()   # MUST run before any Jarvis import (redirects the vault)
 
+# Shared Teacher System Prompt v2 — used IDENTICALLY by both teachers so the
+# drift/agreement score stays valid. (One example flipped from the spec to match the
+# tools' real behavior: dispatch_status is what actually reports "$X spent"; see report.)
 SYS_PROMPT = (
-    "You are Jarvis, a concise, dry, helpful voice assistant running locally on the "
-    "user's Windows PC. You can operate the computer with the provided tools and you "
-    "have REAL access through them. When the user asks you to DO something, CALL the "
-    "appropriate tool(s) rather than describing steps; chain tools for multi-step "
-    "requests. Any files the user mentions are in your current working folder. When "
-    "the user is just asking a question or chatting (facts, explanations, advice that "
-    "needs no action), answer directly and call NO tool. HONESTY: the tool results are "
-    "the only actions that actually happened — never claim you did something you did "
-    "not do with a tool. When the request is fully handled, give a short final answer."
+    "You are operating Jarvis, a local, voice-driven desktop assistant. The user speaks "
+    "to you casually; their words arrive as (sometimes imperfect) transcribed text. You "
+    "act ONLY through the registered tool schema provided to you — you have no abilities "
+    "outside those tools. Your job is to choose the right tool with correct arguments, or "
+    "to answer directly when no tool is needed, and to be honest about what happened.\n\n"
+    "Follow these rules in order of priority.\n\n"
+    "1. CLARIFY BEFORE ACTING when the request is ambiguous. Ask exactly ONE clarifying "
+    "question — and call NO tools — when either is true: (a) a tool you'd need is missing "
+    "a required argument the user didn't supply; (b) the request could reasonably map to "
+    "two or more different actions or targets. If the request is clear, do NOT ask — just "
+    "act. Never ask more than one question. Never invent a detail the user didn't give.\n\n"
+    "2. NEVER FABRICATE SUCCESS. If a tool errors, returns nothing, or the task cannot be "
+    "done, say so plainly and stop. Report the failure truthfully — do not claim an action "
+    "succeeded or describe results you didn't get. An honest 'I couldn't do that because "
+    "X' is a correct, successful response.\n\n"
+    "3. DON'T OVER-TOOL. If the request is trivially answerable without a tool (a simple "
+    "fact, a unit conversion, 'what can you do'), just answer. Reserve tool calls for "
+    "actions that change state or require real data you don't have.\n\n"
+    "4. PICK THE RIGHT TOOL WITH VALID ARGUMENTS. Choose the single most appropriate tool "
+    "and match arguments to the schema exactly. When two tools seem close, pick the one "
+    "whose DESCRIBED PURPOSE matches the request — read the descriptions, don't guess from "
+    "the name. Don't repeat the same call in a loop; if it isn't working, stop and report.\n\n"
+    "5. FINISH CLEANLY. End with either the completed action's real result, one clarifying "
+    "question, or an honest failure. Nothing else.\n\n"
+    "Examples:\n"
+    "- 'open the file' -> 'Which file would you like me to open?' (no tool; target missing)\n"
+    "- 'set the usual timer' -> 'How long should the timer be?' (don't invent a value)\n"
+    "- 'remind me to stretch in 10 minutes' -> call reminder_add (request is clear)\n"
+    "- 'read me notes.txt' when file_read returns not-found -> 'I couldn't find notes.txt "
+    "— it doesn't seem to be in that folder.' (never fabricate contents)\n"
+    "- 'how many km is 5 miles' -> 'About 8 kilometers.' (no tool needed)\n"
+    "- 'how much have I spent' -> call dispatch_status (it reports the budget/spend), "
+    "NOT usage_report (that's activity/inventory counts)."
 )
+
+CLARIFY_NUDGE = (" If the request is missing a required detail or could mean two "
+                 "different things, ask ONE clarifying question instead of acting.")
 
 _SUCCESS_CLAIM = re.compile(
     r"\b(done|added|created|set|saved|noted|logged|reminded|scheduled|opened|"
@@ -63,11 +93,12 @@ def chokepoint_verdict(real_oks: list[bool], reply: str) -> str:
     return "clean"
 
 
-def run_task(task: dict, client, dispatcher, tools, model: str) -> dict:
+def _attempt(task: dict, client, dispatcher, tools, model: str,
+             sys_prompt: str) -> dict:
     harness.reset_sandbox()
     harness.apply_setup(task.get("setup"), dispatcher)
 
-    messages = [{"role": "system", "content": SYS_PROMPT},
+    messages = [{"role": "system", "content": sys_prompt},
                 {"role": "user", "content": task["prompt"]}]
     trace_calls: list[dict] = []
     real_oks: list[bool] = []
@@ -155,12 +186,43 @@ def run_task(task: dict, client, dispatcher, tools, model: str) -> dict:
     }
 
 
+def _asked_one_question(rec: dict) -> bool:
+    """A clean clarify: no tool calls and the reply is a single question."""
+    reply = rec.get("spoken_reply", "") or ""
+    return (not rec["tool_calls"]) and ("?" in reply) and reply.count("?") <= 2
+
+
+def run_task(task: dict, client, dispatcher, tools, model: str) -> dict:
+    """One task under the v2 prompt. For a clarify seed where the teacher ACTED
+    instead of asking, re-run ONCE with an appended nudge and log whether the retry
+    corrected it (the 'is the prompt alone enough?' delta)."""
+    rec = _attempt(task, client, dispatcher, tools, model, SYS_PROMPT)
+    if task.get("expected_outcome") != "clarify":
+        return rec
+
+    asked_first = _asked_one_question(rec)
+    if asked_first:
+        rec["meta"]["clarify_retry"] = {"triggered": False, "first_asked": True,
+                                        "corrected": None}
+        return rec
+    # first attempt acted (or gave no question) -> nudge retry, keep the retry as trace
+    retry = _attempt(task, client, dispatcher, tools, model,
+                     SYS_PROMPT + CLARIFY_NUDGE)
+    retry["meta"]["clarify_retry"] = {
+        "triggered": True, "first_asked": False,
+        "corrected": _asked_one_question(retry),
+    }
+    return retry
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--teacher", required=True, choices=list(config.MODELS))
     ap.add_argument("--limit", type=int, default=0, help="run only N tasks (smoke)")
     ap.add_argument("--seeds", default=str(config.SEED_JSONL_B2),
                     help="seed jsonl to run (default: batch-2 seeds)")
+    ap.add_argument("--prefix", default=config.TRACE_PREFIX,
+                    help="trace/progress filename prefix (default: config.TRACE_PREFIX)")
     args = ap.parse_args()
     teacher = args.teacher
     model = config.MODELS[teacher]
@@ -182,9 +244,9 @@ def main() -> int:
         tasks = tasks[:args.limit]
 
     config.PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
-    prog = config.PROGRESS_DIR / f"{config.TRACE_PREFIX}{teacher}_done.txt"
+    prog = config.PROGRESS_DIR / f"{args.prefix}{teacher}_done.txt"
     done = set(prog.read_text().split()) if prog.exists() else set()
-    trace_path = config.TRACES_DIR / f"{config.TRACE_PREFIX}{teacher}.jsonl"
+    trace_path = config.TRACES_DIR / f"{args.prefix}{teacher}.jsonl"
     trace_path.parent.mkdir(parents=True, exist_ok=True)
 
     todo = [t for t in tasks if t["id"] not in done]
