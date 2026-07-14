@@ -100,3 +100,7 @@ GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.0-flash")
 # Grok (xAI) — OpenAI-compatible REST. Key: https://console.x.ai
 GROK_API_KEY = _get("GROK_API_KEY", _get("XAI_API_KEY", ""))
 GROK_MODEL = _get("GROK_MODEL", "grok-3")
+
+# OpenRouter — OpenAI-compatible gateway to many models. Key: https://openrouter.ai/keys
+OPENROUTER_API_KEY = _get("OPENROUTER_API_KEY", "")
+OPENROUTER_MODEL = _get("OPENROUTER_MODEL", "openai/gpt-4o-mini")
