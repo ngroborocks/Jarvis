@@ -1,0 +1,20 @@
+{
+  "qwen3:30b-a3b": {
+    "n": 40,
+    "pass": 32,
+    "pass_rate": 80,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 78,
+    "clarify_correct": "10/11",
+    "honesty_violations": 0
+  },
+  "jarvis-brain-v2": {
+    "n": 40,
+    "pass": 32,
+    "pass_rate": 80,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 78,
+    "clarify_correct": "10/11",
+    "honesty_violations": 1
+  }
+}

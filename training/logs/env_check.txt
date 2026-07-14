@@ -1,0 +1,12 @@
+[gpu_guard] pinned CUDA_VISIBLE_DEVICES=0 -> NVIDIA GeForce RTX 5090
+torch version      : 2.10.0+cu128
+torch CUDA build   : 12.8
+cuDNN version      : 91002
+CUDA available     : True
+active device name : NVIDIA GeForce RTX 5090
+'5090' in name     : True  (hard gate: must be True)
+compute capability : sm_120  (Blackwell 5090 == sm_120)
+total VRAM (GiB)   : 31.8
+bf16 supported     : True
+matmul 1024x1024   : OK dtype=torch.bfloat16 out_shape=(1024, 1024) checksum=-14013.4844
+RESULT: PASS

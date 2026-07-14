@@ -134,9 +134,13 @@ def vault_review(_: str | None = None) -> str:
 
 
 for _name, _fn, _desc in (
-    ("dispatch_status", dispatch_status, "Read-only Claude-job + task-board + budget status."),
+    ("dispatch_status", dispatch_status, "Status of background dispatched Claude "
+     "coding jobs + the task board + the JOB dollar-budget/spend cap. Use this for "
+     "'how much have I spent' and 'any jobs running'. NOT for app-usage counts."),
     ("skill_list", skill_list, "List/search the skill catalogue (read-only)."),
-    ("usage_report", usage_report, "Today's activity + catalogue size (read-only)."),
+    ("usage_report", usage_report, "Count of TODAY'S assistant activity (turns/notes "
+     "logged) + skill-catalogue size. NOT dollar spend and NOT job status — for "
+     "budget/jobs use dispatch_status."),
     ("self_check", self_check, "System/GPU/tools/model health roll-up (read-only)."),
     ("vault_review", vault_review, "Summarise the vault's notes (read-only)."),
 ):

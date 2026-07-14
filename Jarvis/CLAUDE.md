@@ -174,16 +174,14 @@ Known routines still short-circuit it for speed.
 
 ## HARD RULES (do not violate)
 
-1. **Kill switches never route through the LLM.** The Supervisor handles them directly so they
-   work even if the model is busy or hung.
-2. **Never send mouse/keyboard input *into* Valorant** (Vanguard anti-cheat). You may launch the
-   game and drive OBS/browser only.
-3. **Never commit secrets.** API keys live in `.env` (gitignored). Read them at runtime.
-4. **Don't trust your memory for fast-moving voice libraries** (RealtimeSTT, Kokoro). Verify
-   calls against current docs, or isolate them behind a function and flag them for Mick to test.
-5. **Mute the mic while TTS is playing** (or the wake word triggers on Jarvis's own voice).
-6. **Web search is gated:** never in the default toolset; only on an explicit trigger.
-7. Plan before coding; commit when a phase works; **stop after each phase**.
+Global HARD RULES 1–7 are canonical in the root `../CLAUDE.md` and are NOT duplicated here
+(kill switches never route through the LLM · no input into Valorant · never commit secrets ·
+don't trust memory for fast-moving voice libs · mute mic during TTS · web search is gated ·
+plan → commit-when-a-phase-works → stop-after-each-phase). The root file is the single source
+of truth for those; where this file ever disagreed, root wins. Below is the one hard rule
+specific to the Jarvis runtime (kept numbered 8 because the rest of this document references
+it as "rule #8"):
+
 8. **Jarvis may NEVER touch its own project files.** The protected path is
    `C:\Users\NEILG\Desktop\Jarvis\` and all subfolders. Jarvis must not read,
    edit, move, delete, or otherwise access any file inside that path — whether

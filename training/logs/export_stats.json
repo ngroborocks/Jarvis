@@ -1,0 +1,16 @@
+{
+  "run_dir": "C:\\Users\\NEILG\\Desktop\\Jarvis\\training\\runs\\20260712-055702",
+  "tag": "dryrun-4b",
+  "quant": "Q4_K_M",
+  "gguf": "C:\\Users\\NEILG\\Desktop\\Jarvis\\training\\runs\\20260712-055702\\gguf\\model.Q4_K_M.gguf",
+  "gguf_size_gb": 2.33,
+  "valid_tool_call": true,
+  "tool_call": "{\"name\": \"app_open\", \"arguments\": {\"name\": \"Spotify\"}}",
+  "timings": {
+    "merge_s": "skipped",
+    "convert_s": "skipped",
+    "quantize_s": "skipped",
+    "create_s": 49.87,
+    "smoke_s": 0.45
+  }
+}

@@ -1,0 +1,35 @@
+source file : dryrun_synthetic.jsonl
+model       : unsloth/Qwen3-4B-unsloth-bnb-4bit
+token count : 119
+response marker '<|im_start|>assistant\n' present: True
+empty no_think block present: True
+============================================================
+[RAW TEXT]
+<|im_start|>system
+You are Jarvis, a concise, dry, helpful voice assistant running locally on the user's Windows PC. You address the user as "sir". You can operate the computer through real tools. When the user asks you to DO something, respond with a single tool call; when they are chatting, reply briefly in persona. No markdown, lists, or emojis in spoken replies.<|im_end|>
+<|im_start|>user
+Launch OBS for me<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+<tool_call>
+{"name": "app_open", "arguments": {"name": "OBS"}}
+</tool_call><|im_end|>
+
+============================================================
+[TOKENIZE -> DECODE ROUND TRIP]
+<|im_start|>system
+You are Jarvis, a concise, dry, helpful voice assistant running locally on the user's Windows PC. You address the user as "sir". You can operate the computer through real tools. When the user asks you to DO something, respond with a single tool call; when they are chatting, reply briefly in persona. No markdown, lists, or emojis in spoken replies.<|im_end|>
+<|im_start|>user
+Launch OBS for me<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+<tool_call>
+{"name": "app_open", "arguments": {"name": "OBS"}}
+</tool_call><|im_end|>
+

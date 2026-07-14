@@ -1,0 +1,39 @@
+# Phase 4 daemon test config — a longer toy run (~3-4 min) with frequent
+# checkpoints, so PAUSE mid-run has a recent checkpoint and --resume can finish it.
+# Same THROWAWAY synthetic set; still 5090-only.
+
+model: unsloth/Qwen3-4B-unsloth-bnb-4bit
+max_seq_length: 2048
+load_in_4bit: true
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+dataset: data/dryrun_synthetic.jsonl
+text_field: text
+
+train:
+  num_train_epochs: 15                     # ~120 steps -> a few minutes of wall time
+  max_steps: -1
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-4
+  warmup_steps: 5
+  logging_steps: 1
+  save_steps: 10                           # frequent checkpoints for pause/resume
+  gradient_checkpointing: true
+  optim: adamw_8bit
+  lr_scheduler_type: linear
+  weight_decay: 0.01
+  seed: 3407
+
+masking:
+  instruction_part: "<|im_start|>user\n"
+  response_part: "<|im_start|>assistant\n"
+
+runs_dir: runs
+checkpoint_every: 10
+pause_sentinel: PAUSE

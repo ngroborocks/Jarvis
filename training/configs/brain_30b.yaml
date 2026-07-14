@@ -1,0 +1,51 @@
+# ============================================================================
+# REAL BRAIN TRAINING — qwen3:30b-a3b brain, QLoRA on the graded real traces.
+# Produces the adapter that Phase 6 merges into the NEW tag jarvis-brain-v2.
+# NEVER repoints/overwrites qwen3:30b-a3b or the live brain.
+# ============================================================================
+# Base: unsloth 4-bit Qwen3-30B-A3B (MoE, 30B total / 3B active) — HF counterpart
+# of the Ollama brain qwen3:30b-a3b. At 4-bit ~16-18 GB resident + QLoRA state,
+# fits the 5090's 32 GB.
+model: unsloth/Qwen3-30B-A3B-bnb-4bit
+max_seq_length: 4096
+load_in_4bit: true
+use_exact_model_name: true   # load pre-quantized 4-bit directly (RAM-limited host)
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+dataset: data/train_real.jsonl        # 322 graded, chokepoint-clean, multi-turn (holdout excluded)
+text_field: text
+
+train:
+  num_train_epochs: 2
+  max_steps: -1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 1.0e-4
+  warmup_steps: 20
+  logging_steps: 2
+  save_steps: 30                       # checkpoint every 30 steps (ntfy per checkpoint)
+  gradient_checkpointing: true
+  optim: adamw_8bit
+  lr_scheduler_type: linear
+  weight_decay: 0.01
+  seed: 3407
+
+masking:
+  instruction_part: "<|im_start|>user\n"
+  response_part: "<|im_start|>assistant\n"
+
+runs_dir: runs
+checkpoint_every: 30
+pause_sentinel: PAUSE
+
+export:
+  ollama_tag: jarvis-brain-v2
+  quantization: Q4_K_M
+  num_predict: 512
+  num_ctx: 8192
+  smoke_prompt: "What's on my to-do list?"
