@@ -151,7 +151,11 @@ def main():
     speak = make_speaker(roles["voice"])
 
     from RealtimeSTT import AudioToTextRecorder       # VAD + wake word + whisper
-    with AudioToTextRecorder(wake_words=WAKE_WORD) as recorder:
+    with AudioToTextRecorder(
+        wake_words=WAKE_WORD,
+        post_speech_silence_duration=0.8,  # seconds of silence before cut-off (default 0.2 is too aggressive)
+        silero_sensitivity=0.4,            # lower = needs clearer speech end signal before stopping
+    ) as recorder:
         print(f'Ready. Say "{WAKE_WORD}" then talk. Ctrl+C to quit.')
         while True:
             STOP.clear()
