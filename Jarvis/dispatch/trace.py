@@ -26,6 +26,15 @@ def trace_file() -> Path:
     return vault.VAULT_DIR / "traces" / "smartlane.jsonl"
 
 
+def planner_file() -> Path:
+    """The gitignored planner step-trace file inside the vault (resolved live).
+
+    Separate from smartlane.jsonl because the planner records a different shape —
+    one row per executed SUBGOAL step (see append_planner_step) — which seeds the
+    future grounded-executor dataset. DATA ONLY; no training happens here."""
+    return vault.VAULT_DIR / "traces" / "planner.jsonl"
+
+
 _q: "queue.Queue" = queue.Queue(maxsize=2000)
 _worker: threading.Thread | None = None
 _worker_lock = threading.Lock()
@@ -44,9 +53,8 @@ def _ensure_worker() -> None:
 
 def _drain() -> None:
     while True:
-        rec = _q.get()
+        path, rec = _q.get()                         # each item carries its dest
         try:
-            path = trace_file()
             path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -92,9 +100,43 @@ def append_turn(*, heard, lane, route_reason, model, tool_calls, spoken_reply) -
                           model=model, tool_calls=tool_calls,
                           spoken_reply=spoken_reply)
         _ensure_worker()
-        _q.put_nowait(rec)
+        _q.put_nowait((trace_file(), rec))
     except queue.Full:
         print("[trace] WARNING: trace queue full — dropping a record")
+    except Exception as e:
+        print(f"[trace] WARNING: {type(e).__name__}: {e}")
+
+
+def make_planner_record(*, subgoal, screen_state_summary, action, real_result,
+                        progressed) -> dict:
+    """One planner step row: what subgoal we were on, what the screen ACTUALLY
+    showed, the single action taken, the REAL result of that action (from the
+    honesty gate), and whether the screen actually progressed. Honest by
+    construction — every field is observed, none assumed."""
+    return {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "kind": "planner_step",
+        "subgoal": subgoal,
+        "screen_state_summary": screen_state_summary,
+        "action": action,
+        "real_result": real_result,
+        "progressed": bool(progressed),
+    }
+
+
+def append_planner_step(*, subgoal, screen_state_summary, action, real_result,
+                        progressed) -> None:
+    """Build + enqueue one planner step record -> vault/traces/planner.jsonl.
+    Cheap, non-blocking, never raises (mirrors append_turn)."""
+    try:
+        rec = make_planner_record(subgoal=subgoal,
+                                  screen_state_summary=screen_state_summary,
+                                  action=action, real_result=real_result,
+                                  progressed=progressed)
+        _ensure_worker()
+        _q.put_nowait((planner_file(), rec))
+    except queue.Full:
+        print("[trace] WARNING: trace queue full — dropping a planner record")
     except Exception as e:
         print(f"[trace] WARNING: {type(e).__name__}: {e}")
 
