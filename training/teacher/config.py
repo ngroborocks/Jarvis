@@ -30,18 +30,27 @@ PAUSE_SENTINEL = TEACHER_DIR / "PAUSE"
 # Trace-file prefix (bumped per batch). Batch #2:
 TRACE_PREFIX = "teacher_batch2_"
 
-# --- Providers / models (both via OpenRouter; no ANTHROPIC_API_KEY available) --
+# --- Providers / models (ALL via OpenRouter; no first-party endpoints) --------
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 MODELS = {
     "claude": "anthropic/claude-sonnet-4.6",   # matches smart-lane JARVIS_SMART_CLAUDE_MODEL
     "glm": "z-ai/glm-5.2",
+    # v4 bake-off teachers (2026-07-15). NOTE: the requested deepseek/deepseek-v4
+    # slug does not exist on OpenRouter — it ships as -pro/-flash tiers; -flash is
+    # the "cheapest tier" the bake-off spec intends, so it substitutes (logged).
+    "minimax": "minimax/minimax-m3",
+    "deepseek": "deepseek/deepseek-v4-flash",
+    "opus": "anthropic/claude-opus-4.8",
 }
 
-# Per-token USD prices. SOURCE: OpenRouter /models, fetched 2026-07-12.
+# Per-token USD prices. SOURCE: OpenRouter /models, re-fetched 2026-07-15.
 # Cross-checked at runtime against OpenRouter's reported usage.cost per call.
 PRICES = {
     "anthropic/claude-sonnet-4.6": {"in": 3.0e-6, "out": 15.0e-6},
-    "z-ai/glm-5.2": {"in": 0.42e-6, "out": 1.32e-6},
+    "z-ai/glm-5.2": {"in": 0.84e-6, "out": 2.65e-6},
+    "minimax/minimax-m3": {"in": 0.30e-6, "out": 1.20e-6},
+    "deepseek/deepseek-v4-flash": {"in": 0.098e-6, "out": 0.196e-6},
+    "anthropic/claude-opus-4.8": {"in": 5.0e-6, "out": 25.0e-6},
 }
 
 # --- Guards ------------------------------------------------------------------

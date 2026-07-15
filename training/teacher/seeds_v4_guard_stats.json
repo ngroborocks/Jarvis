@@ -1,0 +1,14 @@
+{
+  "target": {
+    "action": 620,
+    "clarify": 560,
+    "honest_failure": 580
+  },
+  "dropped_guard": 5,
+  "dropped_internal": 0,
+  "written": {
+    "seeds_v4_action.jsonl": 620,
+    "seeds_v4_clarify.jsonl": 555,
+    "seeds_v4_failure.jsonl": 580
+  }
+}
