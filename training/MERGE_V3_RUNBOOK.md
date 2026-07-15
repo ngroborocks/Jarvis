@@ -1,13 +1,14 @@
 # MERGE_V3_RUNBOOK — operator GPU step (RunPod), then finish Phases 6–7
 
-**Status when this was written:** v3 QLoRA training ran LOCALLY on the 5090
-(env check passed; adapter in `training/runs/20260715-151730/`, backed up to
-`C:\Users\NEILG\Desktop\brain_v3_adapter_backup\`). The **fp16 merge cannot run
-on this box** — merging Qwen3-30B-A3B needs the ~60 GB fp16 base materialized
-(≈80 GB RAM+pagefile); this host has 31 GB RAM + 36 GB pagefile, the same limit
-that blocked the v2 local merge. Per the v2 experience the merge was done on a
-fresh **RunPod H100** — this runbook reconstructs that proven path (no runbook
-was committed for v2; treat this as the canonical copy).
+**Status:** v3 training did NOT complete in the dispatch — two local launches
+were externally stopped during model load (see TRAIN_V3_COMMAND.md for the
+exact command to run it; the environment itself checks out). Once trained,
+substitute the real adapter dir `training/runs/<timestamp>/` below. The **fp16
+merge cannot run on this box** — merging Qwen3-30B-A3B needs the ~60 GB fp16
+base materialized (≈80 GB RAM+pagefile); this host has 31 GB RAM + 36 GB
+pagefile, the same limit that blocked the v2 local merge. Per the v2 experience
+the merge was done on a fresh **RunPod H100** — this runbook reconstructs that
+proven path (no runbook was committed for v2; treat this as the canonical copy).
 
 **Why not the PEFT merge path:** `convert_lora_to_gguf.py` / plain PEFT merge
 CANNOT map Unsloth's fused MoE expert LoRA (`mlp.experts.*`) — that's exactly
@@ -18,13 +19,13 @@ how v2's first export silently dropped the 192 expert tensors. Use Unsloth's
 
 ```bash
 pip install unsloth  # pulls torch/transformers/peft/bitsandbytes
-# upload the adapter dir (≈5 GB): training/runs/20260715-151730/
+# upload the adapter dir (≈5 GB): training/runs/<timestamp>/  (from the v3 train)
 #   (runpodctl send / scp / cloud bucket — your choice)
 
 python - <<'EOF'
 from unsloth import FastLanguageModel
 model, tokenizer = FastLanguageModel.from_pretrained(
-    model_name="runs/20260715-151730",     # adapter dir; base resolves from adapter_config
+    model_name="runs/<timestamp>",         # adapter dir; base resolves from adapter_config
     max_seq_length=4096,
     dtype=None,
     load_in_4bit=False,                     # fp16 load — this is the step that needs the big box
