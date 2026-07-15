@@ -1,0 +1,16 @@
+{
+  "total": 4573,
+  "hard_slice": 500,
+  "guard_dropped": 1,
+  "matrix": {
+    "action/A": 620,
+    "action/B": 812,
+    "action/C": 339,
+    "clarify/A": 453,
+    "clarify/B": 548,
+    "clarify/C": 399,
+    "honest_failure/A": 645,
+    "honest_failure/B": 405,
+    "honest_failure/C": 352
+  }
+}

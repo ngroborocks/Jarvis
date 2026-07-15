@@ -16,7 +16,11 @@ JARVIS_DIR = REPO_ROOT / "Jarvis"
 # Sandbox MUST live OUTSIDE the Jarvis project folder: the file tools enforce
 # CLAUDE.md rule #8 (refuse any path inside the project), so an in-project sandbox
 # makes file_read/folder_list refuse. Use a dedicated dir in the OS temp area.
-SANDBOX_DIR = Path(tempfile.gettempdir()) / "jarvis_teacher_sandbox"
+# TEACHER_SANDBOX_DIR overrides for parallel workers: each worker process gets
+# its own isolated sandbox (and vault redirect) so concurrent legs can't
+# contaminate each other's real tool state.
+SANDBOX_DIR = Path(os.getenv("TEACHER_SANDBOX_DIR")
+                   or (Path(tempfile.gettempdir()) / "jarvis_teacher_sandbox"))
 SANDBOX_VAULT_DIR = SANDBOX_DIR / "vault"
 TRACES_DIR = JARVIS_DIR / "vault" / "traces"
 SEED_JSONL = TEACHER_DIR / "seed_tasks.jsonl"
@@ -55,7 +59,7 @@ PRICES = {
 
 # --- Guards ------------------------------------------------------------------
 MAX_TURNS = 25                                   # hard cap on tool-call turns per task
-PER_TASK_TIMEOUT_S = 600                          # 10 minutes wall-clock per task
+PER_TASK_TIMEOUT_S = int(os.getenv("TEACHER_TASK_TIMEOUT_S", "600"))  # wall-clock/task
 API_RETRY_CONSECUTIVE = 3                         # 3 consecutive API failures ->
 API_RETRY_WAIT_S = 60                             #   wait 60s, retry, then fail task
 LOOP_REPEAT_LIMIT = 3                             # identical call >3x in a row = loop

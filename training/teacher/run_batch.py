@@ -171,6 +171,7 @@ def _attempt(task: dict, client, dispatcher, tools, model: str,
         "tool_calls": trace_calls, "spoken_reply": reply, "outcome": outcome,
         "meta": {
             "task_id": task["id"], "teacher": None, "teacher_model": model,
+            "domain": task.get("domain"), "category": task.get("category"),
             "skill_tag": task["skill_tag"], "expected_tools": task["expected_tools"],
             "tool_optional": task.get("tool_optional", False),
             "expected_outcome": task.get("expected_outcome", "success"),
@@ -223,7 +224,11 @@ def main() -> int:
                     help="seed jsonl to run (default: batch-2 seeds)")
     ap.add_argument("--prefix", default=config.TRACE_PREFIX,
                     help="trace/progress filename prefix (default: config.TRACE_PREFIX)")
+    ap.add_argument("--no-ntfy", action="store_true",
+                    help="suppress per-leg ntfy (an orchestrator aggregates instead)")
     args = ap.parse_args()
+    if args.no_ntfy:
+        harness.notify = lambda *a, **k: None
     teacher = args.teacher
     model = config.MODELS[teacher]
 
