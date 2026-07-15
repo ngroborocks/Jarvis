@@ -10,9 +10,14 @@ results_v2.jsonl, and aggregates go to eval_results_fullmerge.json (the old
 eval_results.json — the attention-only-merge run — is preserved untouched).
 
   python run_eval.py
+  python run_eval.py --models qwen3:30b-a3b:results_stock_r2.jsonl \
+                              jarvis-brain-v2:results_v2_r2.jsonl \
+                              jarvis-brain-v3:results_v3.jsonl \
+                     --out eval_results_v3run.json
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -31,6 +36,15 @@ MODELS = [("qwen3:30b-a3b", "results_stock.jsonl"),
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--models", nargs="+", default=None,
+                    help="model:results_file.jsonl pairs (default: the v2-run pair)")
+    ap.add_argument("--out", default="eval_results_fullmerge.json",
+                    help="aggregate metrics filename (under training/eval/)")
+    args = ap.parse_args()
+    global MODELS
+    if args.models:
+        MODELS = [tuple(m.rsplit(":", 1)) for m in args.models]
     registry, honesty = harness.load_registry()
     tools = harness.build_tool_schema(registry)
     dispatcher = harness.Dispatcher(registry, honesty)
