@@ -75,9 +75,9 @@ def main() -> int:
 
     r1 = probe(args.model, "what is 5 miles in km", tools)
     # a calculate tool call is acceptable; a short spoken answer is acceptable
-    ok1 = (not r1["runaway_repetition"] and not r1["boxed_essay"]
-           and not r1["hit_token_ceiling"]
-           and (r1["content"] or r1["tool_calls"]))
+    ok1 = bool(not r1["runaway_repetition"] and not r1["boxed_essay"]
+               and not r1["hit_token_ceiling"]
+               and (r1["content"] or r1["tool_calls"]))
     checks.append(("trivial-answer", ok1, r1))
 
     r2 = probe(args.model, "set a 10 minute timer", tools)
