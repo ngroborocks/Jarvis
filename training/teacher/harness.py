@@ -222,6 +222,7 @@ class OpenRouterClient:
         body = json.dumps({
             "model": model, "messages": messages, "tools": tools,
             "tool_choice": "auto", "temperature": 0.3, "max_tokens": 1024,
+            "usage": {"include": True},   # OpenRouter returns usage.cost per call
         }).encode("utf-8")
         headers = {
             "Authorization": f"Bearer {self.api_key}",
