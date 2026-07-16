@@ -66,7 +66,7 @@ only model + data differ. Trace categories (action/clarify/honest_failure) remai
 
 | # | Job | Base model | Data | Steps | Est. wall (live pace) |
 |---|---|---|---|---|---|
-| 1 | `30b-general` | Qwen3-30B-A3B-bnb-4bit | `train_v4_big.jsonl` (4324) | 1082 | ~9h (MoE ~30s/it; the 57h figure from the v2 dense estimate was pessimistic) |
+| 1 | `30b-general` | Qwen3-30B-A3B-bnb-4bit | `train_v4_big.jsonl` (4324) | 1082 | ~24–27h (stabilized ~90s/it; between the v2 57h estimate and the transient ~30s first step) |
 | 2 | `8b-domainA` | Qwen3-8B-unsloth-bnb-4bit | `train_v4_domainA.jsonl` (1508) | ~377 | ~2–4h |
 | 3 | `8b-domainB` | Qwen3-8B-unsloth-bnb-4bit | `train_v4_domainB.jsonl` (1733) | ~433 | ~2–4h |
 | 4 | `8b-domainC` | Qwen3-8B-unsloth-bnb-4bit | `train_v4_domainC.jsonl` (1083) | ~271 | ~2–3h |
@@ -133,5 +133,8 @@ Merges are **deferred** by design; the live brain is untouched. On your return:
 - **Boot-resume requires logon:** the task triggers AtLogOn (no stored password —
   passwords are never entered). With autologin it resumes automatically after a
   reboot; without it, it resumes when you next log in.
-- **ETA:** the ntfy "≈68.5h" used the pessimistic v2 dense estimate; live MoE pace
-  (~30s/it) points to a far shorter run. Trust the live logs.
+- **ETA:** the ntfy "≈68.5h" used the pessimistic v2 dense estimate; the DETACHED-OK
+  ntfy's "~9h" was extrapolated from the transient first step. Stabilized 30B pace
+  is ~90s/it → job 1 ~24–27h, whole queue roughly ~32–38h + cooldowns. The
+  authoritative numbers are the per-job-completion ntfy and each `manifest.json`;
+  trust those over any launch-time estimate.
