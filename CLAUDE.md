@@ -87,3 +87,32 @@ jarvis/
   voice/   brain/   agents/   tools/   routines/   memory/
 README.md   CLAUDE.md
 ```
+
+## Brain training — architecture decision pending (2026-07-15)
+
+**The experiment to settle (data GATHERED, queue NOT yet built, decision
+deferred to eval):** ONE 30B generalist brain (current: qwen3:30b-a3b,
+swappable) **vs** THREE domain-split 8B specialists + a manager/router.
+Specialists split by **DOMAIN** per `training/data/domain_map.json`:
+A = system/apps/desktop control · B = files/notes/data · C = info/web/meta/comms.
+Each specialist carries its own FULL behavior mix.
+
+**Hard invariant:** trace CATEGORIES — action / clarify / honest_failure —
+are *behaviors* (act / ask / admit). They are tagged on every trace but must
+**NEVER become a training split**; every trained model, generalist or
+specialist, trains on all three. Splitting by category would produce a model
+that only acts (v2's over-acting bug, institutionalized).
+
+**Dataset status:** the v4-big banked set (`training/data/train_v4_big.jsonl`
++ per-domain slices `train_v4_domainA/B/C.jsonl`, manifest with sha256s,
+backup in `Desktop\jarvis_dataset_bank\`) carries BOTH tags on every trace,
+so either architecture can be trained from the same bank. The training queue
+(30B generalist vs 3×8B specialists) is a SEPARATE future dispatch; it needs:
+base model choices (30B MoE vs qwen3:8b), the per-job data files above, and
+the proven QLoRA recipe (`training/configs/brain_30b_v*.yaml`, RunPod merge
+per `training/MERGE_V3_RUNBOOK.md`).
+
+**Runtime council (condensed local option):** default runtime = Planner +
+Verifier/Safety (+ Executor when acting) as the always-on lanes; the full
+6-role council is reserved for OFFLINE grading/eval passes, not the live
+voice loop (latency + VRAM).

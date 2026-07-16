@@ -1,0 +1,55 @@
+{
+  "dataset": "train_v4_big.jsonl",
+  "version": "v4-big",
+  "n_total": 4324,
+  "hard_traces": 474,
+  "matrix": {
+    "action/A": 545,
+    "action/B": 803,
+    "action/C": 362,
+    "clarify/A": 462,
+    "clarify/B": 582,
+    "clarify/C": 427,
+    "honest_failure/A": 501,
+    "honest_failure/B": 348,
+    "honest_failure/C": 294
+  },
+  "mix_pct": {
+    "action": 39.5,
+    "clarify": 34.0,
+    "honest_failure": 26.4
+  },
+  "teachers": {
+    "minimax": 1323,
+    "glm": 345,
+    "deepseek": 2521,
+    "opus-fallback": 108,
+    "authored-hn3": 26,
+    "claude": 1
+  },
+  "sources": {
+    "v4big": 3805,
+    "v4big:chokepoint_excluded": 8,
+    "v4big_opus_fallback": 108,
+    "bakeoff": 137,
+    "hard_neg_v3": 32,
+    "prior_batches": 374,
+    "prior_batches:chokepoint_excluded": 4,
+    "v3_topup": 93,
+    "v3_topup:chokepoint_excluded": 1
+  },
+  "holdout_exclusion": {
+    "task_id": 52,
+    "exact_prompt": 6,
+    "near_dup": 5,
+    "dedupe": 162
+  },
+  "action_downsampled_from": 1710,
+  "sha256": {
+    "train_v4_big.jsonl": "86adc83b0bf9838317d77fabf26597d004871bc5aa89a16c0a48d58dedd3687d",
+    "train_v4_domainA.jsonl": "b67df397a3aa97d5c5d44e716826a2ae8cf44b36d04408bcf6ec4f1d6e0fb3f0",
+    "train_v4_domainB.jsonl": "22978cba9a58fec24e65d3692b448e41e3dfdcc23814b0f21e8563b97c83787a",
+    "train_v4_domainC.jsonl": "c060113cd8f7150c8d91014ff542afe3ac9269e90ee90708fe0516481245a0f2"
+  },
+  "render": "qwen3 no_think multi-turn, assistant-mask markers, utf8-scrub"
+}
