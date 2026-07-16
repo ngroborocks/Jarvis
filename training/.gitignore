@@ -8,7 +8,15 @@ vendor/
 
 # Training run outputs: adapters, checkpoints, merged weights (large)
 runs/
+runs_queue/
 merged/
+
+# Live queue-runner state (rewritten every step transition) + single-instance lock
+queue_state.json
+*.lock
+
+# Unsloth JIT-compiled trainer cache (regenerated on demand)
+unsloth_compiled_cache/
 
 # Model weight blobs
 *.gguf
