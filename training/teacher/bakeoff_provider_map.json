@@ -1,0 +1,8 @@
+{
+  "multi_step_plans": "deepseek",
+  "screen_grounded": "minimax",
+  "drive_path": "glm",
+  "recovery_replan": "deepseek",
+  "app_resolution": "kimi",
+  "multi_step_honesty": "minimax"
+}
