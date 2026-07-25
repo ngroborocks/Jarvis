@@ -32,6 +32,8 @@ import v5_client
 
 harness.prepare_env()   # MUST run before any Jarvis import (redirects the vault)
 
+EXIT_CREDIT_HALT = config.EXIT_CREDIT_HALT
+
 SYS_PROMPT = (
     "You are operating Jarvis, a local, voice-driven desktop assistant. The user speaks "
     "to you casually; their words arrive as (sometimes imperfect) transcribed text. You "
@@ -260,7 +262,12 @@ def main() -> int:
             harness.notify("v5 batch", f"HALTED {teacher} at {task['id']}: {e}. "
                            f"{completed} done this run.", tags="rotating_light")
             print(f"[v5-batch] credit/auth halt at {task['id']}: {e}")
-            return 0
+            # EXIT_CREDIT_HALT, not 0. The task is still deliberately NOT marked
+            # done, so a resume picks up cleanly — but the orchestrator has to be
+            # able to tell "finished its shard" from "died out of credit".
+            # Returning 0 here is what let a run that covered 23% of the pool be
+            # banked and recorded as phase=done (V5_CONTAMINATION_DIAGNOSIS.md §7).
+            return EXIT_CREDIT_HALT
         rec["meta"]["teacher_provenance"] = {"model": model, "tier": args.tier}
         with open(trace_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")

@@ -42,6 +42,7 @@ def _row(cat: str, beh: str, i: int) -> dict:
 def build_fixture(root: Path, *, volume_factor: float = 1.0,
                   action_share: float = 0.5,
                   phase: str = "done",
+                  coverage: float = 1.0,
                   drop_slice: str | None = None,
                   corrupt_sha: str | None = None,
                   surrender_category: str | None = None) -> chain.Paths:
@@ -87,8 +88,13 @@ def build_fixture(root: Path, *, volume_factor: float = 1.0,
                     "n_total": len(rows), "sha256": shas}, indent=2),
         encoding="utf-8")
 
+    # `coverage` is required since the credit-halt fix: a checkpoint without it
+    # predates that fix and is treated as untrustworthy (see
+    # V5_CONTAMINATION_DIAGNOSIS.md §7). A healthy fixture reports full coverage.
     (wt / "teacher" / "generate_v5_checkpoint.json").write_text(
-        json.dumps({"phase": phase, "n_pass": len(rows), "spend": 12.34}),
+        json.dumps({"phase": phase, "n_pass": len(rows), "spend": 12.34,
+                    "attempted": len(rows), "total_seeds": len(rows),
+                    "coverage": coverage}),
         encoding="utf-8")
     (wt / "DATASET_V5_REPORT.md").write_text("# fixture report\n", encoding="utf-8")
 
@@ -132,11 +138,18 @@ def test_healthy_passes(root: Path) -> None:
 
 
 def test_incomplete_generation(root: Path) -> None:
-    for phase in ("paused", "main"):
+    for phase in ("paused", "main", "halted"):
         P = build_fixture(root / f"phase_{phase}", phase=phase)
         g = data_gate(P)
         check(f"phase={phase!r} FAILS completion (must never trigger training)",
               not g.ok and "1 completion" in failed_names(g), str(failed_names(g)))
+
+    # phase=done but the run only covered a fraction of the seed pool — the
+    # exact 2026-07-25 credit-halt shape.
+    P = build_fixture(root / "lowcov", coverage=0.23)
+    g = data_gate(P)
+    check("phase=done with 23% coverage FAILS completion",
+          not g.ok and "1 completion" in failed_names(g), str(failed_names(g)))
 
 
 def test_missing_slice(root: Path) -> None:

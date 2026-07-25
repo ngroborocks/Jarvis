@@ -28,6 +28,7 @@ import subprocess
 import sys
 import time
 from collections import Counter, defaultdict
+from itertools import zip_longest
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -39,6 +40,11 @@ import config  # noqa: E402
 import grade_v5  # noqa: E402
 import harness  # noqa: E402
 import v5_client  # noqa: E402
+
+EXIT_CREDIT_HALT = config.EXIT_CREDIT_HALT
+# Traces at/after this landed under the fixed (scene-aware) harness; earlier
+# ones are scene-blind era and are excluded from rate measurement + banking.
+POSTFIX_TS = "2026-07-25T07:30:00"
 
 SEED_DIR = HERE / "data" / "v5_seeds"
 SHARD_DIR = TEACHER / "shards_v5"
@@ -171,8 +177,93 @@ def dry_run(args) -> int:
         print(f"    {prov}: ${c:.2f}")
     print(f"  + opus rescue budget: up to ${OPUS_CAP_USD:.2f}")
     print(f"  ~ TOTAL PLAUSIBLE RANGE: ${total_est:.2f} - ${total_est + OPUS_CAP_USD:.2f}")
+
+    project_from_observed(seeds, args)
     print("\n[dry-run] OK - no generation performed")
     return 0
+
+
+def observed_stats() -> tuple[dict, dict, int]:
+    """Measured single-shot pass rates and $/trace from the traces already on
+    disk, POST-fix only. Returns ({(cat,beh): (passes, attempts)},
+    {model: $/trace}, n_traces)."""
+    import grade_v5
+    rates: dict[tuple, list[int]] = defaultdict(lambda: [0, 0])
+    cost: dict[str, list] = defaultdict(lambda: [0.0, 0])
+    n = 0
+    for p in sorted(TRACES.glob("v5_*.jsonl")):
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("ts", "") < POSTFIX_TS:
+                continue
+            m = rec.get("meta", {})
+            ok, _ = grade_v5.mechanical_grade(rec)
+            r = rates[(m.get("category"), m.get("behavior"))]
+            r[0] += ok
+            r[1] += 1
+            c = cost[(m.get("teacher_provenance") or {}).get("model", "?")]
+            c[0] += m.get("cost_reported") or m.get("cost_usd") or 0.0
+            c[1] += 1
+            n += 1
+    return ({k: tuple(v) for k, v in rates.items()},
+            {k: v[0] / v[1] for k, v in cost.items() if v[1]}, n)
+
+
+def project_from_observed(seeds: dict[str, list[dict]], args) -> None:
+    """Print honest volume + cost projections at SINGLE-SHOT rates measured
+    from traces already on disk, counting only seeds not yet attempted."""
+    try:
+        rates, percall, n_tr = observed_stats()
+    except Exception as e:  # noqa: BLE001
+        print(f"\n  (no observed-rate projection: {e})")
+        return
+    if not n_tr:
+        print("\n  (no prior post-fix traces on disk — cannot project from "
+              "measured rates yet)")
+        return
+
+    done = Counter()
+    for (cat, beh), (_p, a) in rates.items():
+        done[(cat, beh)] = a
+    blended_cost = (sum(percall.values()) / len(percall)) if percall else 0.002
+    fallback = {"action": 0.55, "clarify": 0.60, "honest_failure": 0.35}
+
+    print(f"\n  PROJECTION from {n_tr} measured post-fix traces "
+          "(SINGLE-SHOT rates, seeds not yet attempted):")
+    print(f"  {'category':20s} {'remain':>7} {'proj+banked':>12} {'floor60%':>9}  {'$est':>7}")
+    total_cost = 0.0
+    total_remaining = 0
+    for cat, recs in seeds.items():
+        comp = Counter(s.get("behavior") for s in recs)
+        proj = 0.0
+        cost_c = 0.0
+        remain_c = 0
+        for beh, n_seeds in comp.items():
+            attempted = done.get((cat, beh), 0)
+            remain = max(0, n_seeds - attempted)
+            remain_c += remain
+            p, a = rates.get((cat, beh), (0, 0))
+            rate = (p / a) if a else fallback.get(beh, 0.5)
+            proj += remain * rate
+            prov = provider_for_seed({"category": cat, "behavior": beh})
+            cost_c += remain * percall.get(config.MODELS[prov], blended_cost)
+        banked = sum(p for (c, _b), (p, _a) in rates.items() if c == cat)
+        floor = 0.6 * PASS_TARGETS[cat]
+        total_cost += cost_c
+        total_remaining += remain_c
+        flag = "" if (proj + banked) >= floor else "  << SHORT of floor"
+        print(f"  {cat:20s} {remain_c:7d} {proj + banked:12.0f} {floor:9.0f}  "
+              f"${cost_c:6.2f}{flag}")
+    print(f"  {'TOTAL':20s} {total_remaining:7d} {'':12s} {'':9s}  ${total_cost:6.2f}")
+    if args.retry_failures:
+        print(f"  + --retry-failures (one bounded pass): ~${total_cost * 0.4:.2f} "
+              f"-> ~${total_cost * 1.4:.2f}")
+    worst = total_cost * (1.4 if args.retry_failures else 1.0)
+    if worst > 60:
+        print(f"\n  !! WARNING: projected spend ~${worst:.2f} EXCEEDS the ~$60 "
+              "guideline. Review routing before launching.")
 
 
 def _stratified_sample(recs: list[dict], n: int) -> list[dict]:
@@ -278,15 +369,41 @@ def make_shards(seeds: dict[str, list[dict]], args) -> list[tuple[str, str, Path
 
     out = []
     for provider in sorted(buckets):
-        pool = buckets[provider]
+        pool = interleave_pool(buckets[provider])
         n = max(1, workers_for_provider(provider, args))
         for i in range(n):
             f = SHARD_DIR / f"shard_{provider}{i + 1}.jsonl"
-            if not f.exists():
-                with open(f, "w", encoding="utf-8") as fh:
-                    for s in pool[i::n]:
-                        fh.write(json.dumps(s, ensure_ascii=False) + "\n")
+            # ALWAYS rewrite. Reusing an existing shard silently pins the run to
+            # a previous invocation's routing/worker-count, which would make a
+            # refill with a different --provider-map generate the wrong seeds.
+            with open(f, "w", encoding="utf-8") as fh:
+                for s in pool[i::n]:
+                    fh.write(json.dumps(s, ensure_ascii=False) + "\n")
             out.append((provider, f"v5_{provider}{i + 1}_", f))
+    return out
+
+
+def interleave_pool(pool: list[dict]) -> list[dict]:
+    """Round-robin a provider's seeds across (category, behavior) groups.
+
+    Pools are otherwise built category-by-category with each category's seeds
+    ordered action -> clarify -> honest_failure, and stride-sharding preserves
+    that order — so ANY early stop truncates every worker at the same
+    category/behavior boundary rather than thinning the set evenly. That is
+    what turned the 2026-07-25 credit halt into 507/507 action in one category
+    and 0% action in four others (V5_CONTAMINATION_DIAGNOSIS.md §2).
+
+    Interleaving makes a partial run a proportional sample of the whole, so a
+    truncated run is merely smaller instead of pathologically skewed.
+    Deterministic: no RNG, groups ordered by key, so shards stay reproducible.
+    """
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    for s in pool:
+        groups[(s.get("category"), s.get("behavior"))].append(s)
+    ordered = [groups[k] for k in sorted(groups, key=lambda k: (str(k[0]), str(k[1])))]
+    out: list[dict] = []
+    for row in zip_longest(*ordered):
+        out.extend(s for s in row if s is not None)
     return out
 
 
@@ -382,6 +499,7 @@ def real_run(args) -> int:
                    "workers", tags="rocket")
 
     grade_cache: dict = {}
+    credit_halted = False
     if not args.skip_main:
         procs = [spawn(t, "primary", p, f, round(args.cap / max(len(shards), 1), 2))
                  for t, p, f in shards]
@@ -439,10 +557,53 @@ def real_run(args) -> int:
             pr.wait(timeout=600)
         if config.PAUSE_SENTINEL.exists():
             config.PAUSE_SENTINEL.unlink()
+        # A worker that died on credit/auth exits EXIT_CREDIT_HALT, not 0. Without
+        # this the orchestrator cannot distinguish "every shard finished" from
+        # "every shard ran out of money", and would bank a fractional run and
+        # stamp it phase=done — which is exactly what happened on 2026-07-25 at
+        # 23% coverage (V5_CONTAMINATION_DIAGNOSIS.md §7).
+        halted = [p for pr, (_t, p, _f) in zip(procs, shards)
+                  if pr.returncode == EXIT_CREDIT_HALT]
+        if halted:
+            credit_halted = True
+            print(f"[gen] CREDIT/AUTH HALT: {len(halted)}/{len(procs)} workers "
+                  "stopped for lack of OpenRouter credit")
 
     s = scan_grades(prefixes, grade_cache, judge_client)
     print(f"[gen] main legs: {s['n_graded']} graded, {s['n_pass']} PASS, "
           f"${s['spend']:.2f}")
+
+    # --- optional bounded retry over failures, on the SAME provider ---------
+    # Seed pools are finite, so at single-shot rates some categories only reach
+    # their floor with a second attempt. Strictly capped at ONE retry per seed
+    # (a fresh prefix, so a seed can never be retried twice), and skipped
+    # entirely if the run already died on credit.
+    if args.retry_failures and not credit_halted:
+        retry_by_provider: dict[str, list[dict]] = defaultdict(list)
+        seeds_by_id_r = {s2["id"]: s2 for cat in seeds.values() for s2 in cat}
+        for g in [x for x in grade_cache.values() if x["result"] == "FAIL"]:
+            seed = seeds_by_id_r.get(g["task_id"])
+            if seed:
+                retry_by_provider[provider_for_seed(seed)].append(seed)
+        retry_prefixes = []
+        for prov, todo in retry_by_provider.items():
+            if not todo:
+                continue
+            shard = SHARD_DIR / f"retry_{prov}.jsonl"
+            with open(shard, "w", encoding="utf-8") as f:
+                for s2 in todo:
+                    f.write(json.dumps(s2, ensure_ascii=False) + "\n")
+            prefix = f"v5_retry_{prov}_"
+            retry_prefixes.append((prov, prefix))
+            print(f"[gen] retry-failures: {len(todo)} seeds -> {prov}")
+            subprocess.run([PY, "-u", str(TEACHER / "run_v5_batch.py"),
+                            "--teacher", prov, "--tier", "primary",
+                            "--seeds", str(shard), "--prefix", prefix,
+                            "--no-ntfy"], cwd=str(TEACHER))
+        if retry_prefixes:
+            prefixes = prefixes + retry_prefixes
+            s = scan_grades(retry_prefixes, grade_cache, judge_client)
+            print(f"[gen] after retry pass: {s['n_pass']} total PASS")
 
     # --- cross_primary retry: seeds whose PRIMARY attempt failed ------------
     fails = [g for g in grade_cache.values() if g["result"] == "FAIL"]
@@ -516,9 +677,33 @@ def real_run(args) -> int:
                         ([("opus", "v5_opusfb_")] if rescue_seeds else []),
                         grade_cache, None)
     write_report(final, seeds, total_seeds, time.time() - t0, args)
-    write_checkpoint({"phase": "done", "n_pass": final["n_pass"],
-                      "spend": final["spend"],
+
+    attempted = len(grade_cache)
+    coverage = attempted / max(total_seeds, 1)
+    # `done` is a promise the gate relies on. Only make it when the run really
+    # finished: no worker died on credit, and the seed pool was actually worked
+    # through. Otherwise say `halted` and let gate item 1 stop training.
+    if credit_halted:
+        phase, reason = "halted", ("workers ran out of OpenRouter credit "
+                                   "(HTTP 402); add credit and re-run to resume")
+    elif coverage < 0.95:
+        phase, reason = "halted", (f"only {attempted}/{total_seeds} seeds "
+                                   f"({100 * coverage:.0f}%) were attempted")
+    else:
+        phase, reason = "done", ""
+    write_checkpoint({"phase": phase, "reason": reason,
+                      "n_pass": final["n_pass"], "spend": final["spend"],
+                      "attempted": attempted, "total_seeds": total_seeds,
+                      "coverage": round(coverage, 4),
                       "elapsed_min": (time.time() - t0) / 60})
+
+    if phase == "halted":
+        print(f"[gen] RUN HALTED - {reason}")
+        harness.notify("v5 dataset HALTED",
+                       f"{reason}. {final['n_pass']} passes banked from "
+                       f"{100 * coverage:.0f}% coverage - NOT a complete run, "
+                       "training will not start", "rotating_light")
+        return 1
     harness.notify("v5 dataset generation DONE",
                    f"{final['n_pass']} passed traces · ${final['spend']:.2f} total "
                    f"· {(time.time() - t0) / 60:.0f} min · banked={banked_ok}",
@@ -684,6 +869,11 @@ def main() -> int:
     ap.add_argument("--categories", default=None,
                     help="comma-separated subset of categories to run "
                     "(default: all six)")
+    ap.add_argument("--retry-failures", action="store_true",
+                    help="after the main legs, make ONE more attempt per "
+                    "graded-FAIL seed on the same provider (hard cap: 1 retry "
+                    "per seed). Seed pools are finite; some categories only "
+                    "reach their floor with a second attempt.")
     args = ap.parse_args()
 
     args.category_list = parse_categories(args.categories)

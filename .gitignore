@@ -48,3 +48,6 @@ Desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Unsloth JIT cache (regenerated on demand)
+unsloth_compiled_cache/

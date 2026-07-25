@@ -66,6 +66,14 @@ PRICES = {
     "anthropic/claude-opus-4.8": {"in": 5.0e-6, "out": 25.0e-6},
 }
 
+# --- Worker exit codes --------------------------------------------------------
+# A shard worker that dies for lack of OpenRouter credit must be distinguishable
+# from one that finished its shard. Returning 0 for both is what let a run
+# covering 23% of the seed pool be banked and stamped phase=done on 2026-07-25
+# (see training/V5_CONTAMINATION_DIAGNOSIS.md §7). 3 stays clear of 1 (crash)
+# and 2 (missing API key).
+EXIT_CREDIT_HALT = 3
+
 # --- Guards ------------------------------------------------------------------
 MAX_TURNS = 25                                   # hard cap on tool-call turns per task
 PER_TASK_TIMEOUT_S = int(os.getenv("TEACHER_TASK_TIMEOUT_S", "600"))  # wall-clock/task

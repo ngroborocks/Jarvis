@@ -48,6 +48,10 @@ PASS_TARGETS = {"multi_step_plans": 2400, "screen_grounded": 3000,
 SLICES = ["train_v5_big.jsonl", "train_v5_domainA.jsonl",
           "train_v5_domainB.jsonl", "train_v5_domainC.jsonl"]
 MIN_DISK_FREE_GB = 60
+# Fraction of the seed pool that must actually have been attempted for a run to
+# count as complete. The 2026-07-25 run died on credit at 23% and still reported
+# phase=done — see V5_CONTAMINATION_DIAGNOSIS.md §7.
+MIN_COVERAGE = 0.95
 
 
 def _now() -> str:
@@ -172,12 +176,33 @@ def gate_1_completion(P: Paths, g: GateResult) -> None:
         return
     phase = st.get("phase")
     if phase != "done":
+        detail = (f"generation phase is {phase!r}, not 'done' (paused/halted/"
+                  "killed runs must NOT trigger training)")
+        if st.get("reason"):
+            detail += f" — {st['reason']}"
+        if st.get("coverage") is not None:
+            detail += (f" [attempted {st.get('attempted')}/"
+                       f"{st.get('total_seeds')} = {100 * st['coverage']:.0f}%]")
+        g.add("1 completion", False, detail)
+        return
+    cov = st.get("coverage")
+    if cov is None:
+        # Checkpoints written before the credit-halt fix carry no coverage
+        # figure, so "done" from them is unverifiable — and the run that
+        # produced exactly such a checkpoint had covered 23% of the pool.
         g.add("1 completion", False,
-              f"generation phase is {phase!r}, not 'done' (paused/killed runs "
-              "must NOT trigger training)")
+              "checkpoint says phase=done but records no coverage: it predates "
+              "the credit-halt fix and cannot be trusted. Re-run generation "
+              "(the refill writes coverage) before training.")
+        return
+    if cov < MIN_COVERAGE:
+        g.add("1 completion", False,
+              f"phase=done but only {100 * cov:.0f}% of seeds were attempted "
+              f"(need >={100 * MIN_COVERAGE:.0f}%)")
         return
     g.add("1 completion", True,
-          f"phase=done, n_pass={st.get('n_pass')}, spend=${st.get('spend')}")
+          f"phase=done, n_pass={st.get('n_pass')}, spend=${st.get('spend')}, "
+          f"coverage {100 * cov:.0f}%")
 
 
 def gate_2_integrity(P: Paths, g: GateResult) -> None:
