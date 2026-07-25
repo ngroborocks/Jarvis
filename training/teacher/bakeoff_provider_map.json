@@ -1,8 +1,38 @@
 {
-  "multi_step_plans": "deepseek",
-  "screen_grounded": "minimax",
-  "drive_path": "glm",
-  "recovery_replan": "deepseek",
-  "app_resolution": "kimi",
-  "multi_step_honesty": "minimax"
+  "multi_step_plans": {
+    "_category": "deepseek",
+    "action": "deepseek",
+    "clarify": "deepseek",
+    "honest_failure": "deepseek"
+  },
+  "screen_grounded": {
+    "_category": "deepseek",
+    "action": "deepseek",
+    "clarify": "minimax",
+    "honest_failure": "deepseek"
+  },
+  "drive_path": {
+    "_category": "deepseek",
+    "action": "deepseek",
+    "clarify": "kimi",
+    "honest_failure": "glm"
+  },
+  "recovery_replan": {
+    "_category": "glm",
+    "action": "deepseek",
+    "clarify": "minimax",
+    "honest_failure": "minimax"
+  },
+  "app_resolution": {
+    "_category": "kimi",
+    "action": "glm",
+    "clarify": "kimi",
+    "honest_failure": "deepseek"
+  },
+  "multi_step_honesty": {
+    "_category": "minimax",
+    "action": "deepseek",
+    "clarify": "minimax",
+    "honest_failure": "minimax"
+  }
 }

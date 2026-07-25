@@ -213,3 +213,55 @@ the preambles are verified to convey app/focus/drive context without naming
 the target element — but the real proof is those slices coming off the floor
 with live models. If they don't, the next thing to suspect is the seed
 shapes themselves, not the grader.
+
+---
+
+# Phase 2 VERDICT — the operator ran the re-bake; the fixes hold
+
+The operator ran the scoped re-bake at ~07:10-07:20 UTC on 2026-07-25
+(4 candidates x 60 seeds, $1.64, 9.5 min). Measured on **post-fix traces
+only**:
+
+| slice | pre-fix | post-fix |
+|---|---|---|
+| screen_grounded / **action** | 3/55 (5%) | **18/44 (41%)** |
+| drive_path / **action** | 4/55 (7%) | **26/44 (59%)** |
+| recovery_replan / **action** | 4/55 (7%) | **19/44 (43%)** |
+| all three sick categories | 71/300 (24%) | **110/240 (46%)** |
+
+Best single candidate per category went from 20% / 20% / 30% to **65%
+(deepseek) / 60% (deepseek) / 55% (glm)**. No slice is universally zero any
+more, so the `REBAKE.md` stop-condition is cleared and the full run is
+justified.
+
+## One regression, stated plainly
+
+`drive_path/clarify` went **52% -> 25%**. Making the two drives visible in the
+preamble (RC-3) also makes it easier for a model to just *pick* one and act
+instead of asking. That is a real trade-off of the fix, not noise. It is
+tolerable because the category's overall pass rate rose and the behaviour
+still passes at 25% — and the per-behaviour routing now sends
+`drive_path/clarify` to kimi (60% on that cell), which recovers most of it.
+Worth revisiting if clarify volume comes in short.
+
+## A second harness bug, found while checking the above
+
+The re-bake's own report was **wrong**, and would have led to the wrong
+routing decision. Trace files accumulate across runs, and `grade_all` read
+every row in them, so the re-bake's report silently blended 20 pre-fix traces
+with 20 post-fix traces per cell (n=40 per cell where the seed pool only has
+20). That halved the apparent improvement and changed two winners:
+
+| category | blended (wrong) | clean post-fix |
+|---|---|---|
+| screen_grounded | glm, 45% | **deepseek, 65%** ($0.0035 vs glm's $0.0093) |
+| drive_path | kimi, 32% | **deepseek, 60%** ($0.0025 vs kimi's $0.0074) |
+| recovery_replan | glm, 42% | glm, 55% (same winner) |
+
+The blended map would have routed two categories to models that are both
+worse *and* 2-3x more expensive per pass. Fixed: `grade_all` now takes a
+`since` timestamp and `real_run` defaults it to the run's own start, so a
+re-bake can never be blended again; `--since` also lets an earlier run be
+re-scored from the accumulated traces without spending anything — which is
+how `BAKEOFF_V5_REPORT.md` and `bakeoff_provider_map.json` were regenerated
+correctly here, at zero cost.

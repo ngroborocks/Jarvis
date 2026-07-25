@@ -25,6 +25,7 @@ import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -191,13 +192,21 @@ def mock_run(args) -> int:
 
 
 # ============================================================== grading =====
-def grade_all(prefixes: list[tuple[str, str]], client) -> dict:
+def grade_all(prefixes: list[tuple[str, str]], client, since: str | None = None) -> dict:
     """Mechanically grade every trace for the given (candidate, prefix) list;
-    LLM-judge mechanical-passes concurrently. Returns {key: graded_entry}."""
+    LLM-judge mechanical-passes concurrently. Returns {key: graded_entry}.
+
+    `since`: ISO timestamp; ignore traces older than it. Trace files ACCUMULATE
+    across runs, so without this a re-bake's report silently blends the new
+    traces with the previous run's — which is exactly what happened on
+    2026-07-25, where mixing pre-fix and post-fix traces halved the apparent
+    pass rates and picked the wrong winner for two categories."""
     cache: dict[str, dict] = {}
     to_judge: list[tuple[str, dict]] = []
     for cand, prefix in prefixes:
         for rec in read_jsonl(TRACES / f"{prefix}{cand}.jsonl"):
+            if since and rec.get("ts", "") < since:
+                continue
             m = rec.get("meta", {})
             key = f"{prefix}{cand}:{m.get('task_id')}"
             if key in cache:
@@ -350,6 +359,14 @@ def real_run(args) -> int:
     total_seeds = len(all_pooled) * len(candidates)
     t0 = time.time()
 
+    # Trace files accumulate across runs. Grade only traces from THIS run
+    # (unless --since overrides), so a scoped re-bake is never blended with the
+    # previous run's traces — that blending is what made the 2026-07-25 re-bake
+    # report understate the fixes and pick the wrong winner for two categories.
+    since = args.since or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    log_since = f"grading traces at/after {since}"
+    print(f"[bakeoff] {log_since}")
+
     harness.notify("v5 bake-off", f"START: {len(candidates)} candidates x "
                    f"{len(all_pooled)} seeds ({args.workers_per_candidate} "
                    "workers/candidate)", tags="rocket")
@@ -373,7 +390,7 @@ def real_run(args) -> int:
     try:
         while any(pr.poll() is None for pr in procs):
             time.sleep(15)
-            graded = grade_all(prefixes, judge_client)
+            graded = grade_all(prefixes, judge_client, since=since)
             spend = sum(g["cost_usd"] for g in graded.values())
             if len(graded) >= total_seeds // 2 and not last_half_notified:
                 last_half_notified = 1
@@ -415,7 +432,7 @@ def real_run(args) -> int:
     if config.PAUSE_SENTINEL.exists():
         config.PAUSE_SENTINEL.unlink()
 
-    graded = grade_all(prefixes, judge_client)
+    graded = grade_all(prefixes, judge_client, since=since)
     with open(GRADED_OUT, "w", encoding="utf-8") as f:
         for g in graded.values():
             f.write(json.dumps(g, ensure_ascii=False) + "\n")
@@ -511,6 +528,10 @@ def main() -> int:
                     help="comma-separated subset to re-bake, e.g. "
                     "screen_grounded,drive_path,recovery_replan "
                     "(default: all six)")
+    ap.add_argument("--since", default=None,
+                    help="only grade traces at/after this ISO timestamp "
+                    "(default: this run's start; set it to re-score an "
+                    "earlier run from accumulated trace files)")
     ap.add_argument("--candidates", default=None,
                     help=f"comma-separated candidate override (default: "
                     f"{','.join(CANDIDATES_DEFAULT)}; qwen dropped as dominated)")
