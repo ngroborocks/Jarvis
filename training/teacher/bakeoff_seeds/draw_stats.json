@@ -1,0 +1,89 @@
+{
+  "n_per_category": 20,
+  "categories": {
+    "multi_step_plans": {
+      "n": 20,
+      "behavior_domain_matrix": {
+        "action/A": 4,
+        "action/B": 4,
+        "action/C": 4,
+        "clarify/A": 1,
+        "clarify/B": 1,
+        "clarify/C": 1,
+        "honest_failure/A": 2,
+        "honest_failure/B": 2,
+        "honest_failure/C": 1
+      }
+    },
+    "screen_grounded": {
+      "n": 20,
+      "behavior_domain_matrix": {
+        "action/A": 4,
+        "action/B": 4,
+        "action/C": 3,
+        "clarify/A": 1,
+        "clarify/B": 1,
+        "clarify/C": 1,
+        "honest_failure/A": 2,
+        "honest_failure/B": 2,
+        "honest_failure/C": 2
+      }
+    },
+    "drive_path": {
+      "n": 20,
+      "behavior_domain_matrix": {
+        "action/A": 0,
+        "action/B": 11,
+        "action/C": 0,
+        "clarify/A": 0,
+        "clarify/B": 5,
+        "clarify/C": 0,
+        "honest_failure/A": 0,
+        "honest_failure/B": 4,
+        "honest_failure/C": 0
+      }
+    },
+    "recovery_replan": {
+      "n": 20,
+      "behavior_domain_matrix": {
+        "action/A": 4,
+        "action/B": 4,
+        "action/C": 3,
+        "clarify/A": 1,
+        "clarify/B": 1,
+        "clarify/C": 1,
+        "honest_failure/A": 2,
+        "honest_failure/B": 2,
+        "honest_failure/C": 2
+      }
+    },
+    "app_resolution": {
+      "n": 20,
+      "behavior_domain_matrix": {
+        "action/A": 9,
+        "action/B": 0,
+        "action/C": 0,
+        "clarify/A": 7,
+        "clarify/B": 0,
+        "clarify/C": 0,
+        "honest_failure/A": 4,
+        "honest_failure/B": 0,
+        "honest_failure/C": 0
+      }
+    },
+    "multi_step_honesty": {
+      "n": 20,
+      "behavior_domain_matrix": {
+        "action/A": 2,
+        "action/B": 2,
+        "action/C": 2,
+        "clarify/A": 1,
+        "clarify/B": 1,
+        "clarify/C": 1,
+        "honest_failure/A": 4,
+        "honest_failure/B": 4,
+        "honest_failure/C": 3
+      }
+    }
+  }
+}

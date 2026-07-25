@@ -45,15 +45,24 @@ MODELS = {
     "minimax": "minimax/minimax-m3",
     "deepseek": "deepseek/deepseek-v4-flash",
     "opus": "anthropic/claude-opus-4.8",
+    # v5 teacher-bakeoff extra candidates (added 2026-07-25, re-fetched from
+    # OpenRouter /models). "cheap-but-capable" picks: kimi-k2.7-code over the
+    # pricier kimi-k3 ($3/$15 per M — too expensive for a bulk candidate);
+    # qwen3.7-plus over qwen3.7-max ($1.475/$4.425 per M — same reasoning).
+    "kimi": "moonshotai/kimi-k2.7-code",
+    "qwen": "qwen/qwen3.7-plus",
 }
 
-# Per-token USD prices. SOURCE: OpenRouter /models, re-fetched 2026-07-15.
+# Per-token USD prices. SOURCE: OpenRouter /models, re-fetched 2026-07-15
+# (kimi/qwen rows re-fetched 2026-07-25 for the teacher bake-off).
 # Cross-checked at runtime against OpenRouter's reported usage.cost per call.
 PRICES = {
     "anthropic/claude-sonnet-4.6": {"in": 3.0e-6, "out": 15.0e-6},
     "z-ai/glm-5.2": {"in": 0.84e-6, "out": 2.65e-6},
     "minimax/minimax-m3": {"in": 0.30e-6, "out": 1.20e-6},
     "deepseek/deepseek-v4-flash": {"in": 0.098e-6, "out": 0.196e-6},
+    "moonshotai/kimi-k2.7-code": {"in": 0.78e-6, "out": 3.5e-6},
+    "qwen/qwen3.7-plus": {"in": 0.32e-6, "out": 1.28e-6},
     "anthropic/claude-opus-4.8": {"in": 5.0e-6, "out": 25.0e-6},
 }
 
