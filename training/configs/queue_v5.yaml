@@ -1,0 +1,64 @@
+# ============================================================================
+# TRAINING QUEUE v5 — sequential, unattended, resume-on-reboot.
+#
+# ORDER RATIONALE (differs from v4 deliberately): the three 8B specialists run
+# FIRST, longest job LAST. v4 ran the 30B first to bank the headline result
+# against a multi-day failure, but for this run the operator is home at the
+# start, so front-loading the ~2h of short jobs means three completed adapters
+# are banked and visible before the ~34h job begins. A failure in the long job
+# then costs the long job only.
+#
+# Each specialist trains on its DOMAIN slice carrying the full behavior mix
+# (action/clarify/honest_failure). Trace categories are BEHAVIORS and are
+# NEVER a training split — see CLAUDE.md's hard invariant.
+#
+# RECIPE IS UNCHANGED from v4 (r32/alpha64, 2 epochs, lr 1e-4, ctx 4096,
+# save_steps 25, save_total_limit 2). Only the data and the job names differ.
+#
+# MERGES ARE DEFERRED: adapters only. The 30B fp16 merge is the operator's,
+# on RunPod, per MERGE_V3_RUNBOOK.md. The live brain is never touched here.
+#
+# est_min_per_step values are MEASURED from the completed v4 run, not the
+# stale v2-era numbers that were still in queue_v4.yaml (3.2 / 0.6 — over by
+# ~5x and ~15x respectively). Sources:
+#   30B : jarvis_adapter_bank/30b-general/manifest.json — 1082 steps in
+#         40,197.7 s  -> 37.2 s/step = 0.62 min/step
+#   8B  : logs/8b-domainB.log 'train_runtime' — 434 steps in 1,021.8 s
+#         -> 2.35 s/step = 0.039 min/step
+# These feed the ETA text in ntfy only; they never affect the recipe.
+#
+# ESTIMATES at the expected v5 volumes (steps = n_examples * 2 epochs / 8):
+#   8b-domainA-v5   ~4,600 ex  ~1,150 steps  ~45 min
+#   8b-domainB-v5   ~5,300 ex  ~1,325 steps  ~52 min
+#   8b-domainC-v5   ~3,300 ex    ~825 steps  ~32 min
+#   30b-general-v5 ~13,300 ex  ~3,325 steps  ~34.4 h
+#   + 3 x 45 min cooldown                    ~2.25 h
+#   TOTAL                                    ~39 h
+# ============================================================================
+queue:
+  - name: 8b-domainA-v5
+    config: configs/queue_8b_domainA_v5.yaml
+    dataset: data/train_v5_domainA.jsonl
+    est_min_per_step: 0.039       # measured (v4 8B: 2.35 s/step)
+  - name: 8b-domainB-v5
+    config: configs/queue_8b_domainB_v5.yaml
+    dataset: data/train_v5_domainB.jsonl
+    est_min_per_step: 0.039
+  - name: 8b-domainC-v5
+    config: configs/queue_8b_domainC_v5.yaml
+    dataset: data/train_v5_domainC.jsonl
+    est_min_per_step: 0.039
+  - name: 30b-general-v5
+    config: configs/queue_30b_general_v5.yaml
+    dataset: data/train_v5_big.jsonl
+    est_min_per_step: 0.62        # measured (v4 30B: 37.2 s/step)
+
+preflight:
+  gpu_name_contains: "5090"
+  min_disk_free_gb: 60           # v4 domain-A once HARD-stopped at 57.4 GB free
+
+adapter_bank: 'C:\Users\NEILG\Desktop\jarvis_adapter_bank'
+state_file: queue_state_v5.json  # separate from v4's, so the v4 run stays readable
+retries_per_job: 1               # one --resume auto retry, then skip to next job
+cooldown_min_between_jobs: 45    # thermal break between jobs
+power_limit_watts: 400           # nvidia-smi -pl on the 5090 (needs admin; soft-fails)
