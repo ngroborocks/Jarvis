@@ -20,6 +20,11 @@ queue_state.json
 teacher/generate_v5_checkpoint.json
 teacher/generate_v5_summary.json
 
+# v5 train-chain runtime state: the gate verdict is regenerated on every
+# --check/--arm, and the watcher sentinel is an operator switch, not source.
+GATE_FAILED.md
+chain_v5_train.PAUSE
+
 # Unsloth JIT-compiled trainer cache (regenerated on demand)
 unsloth_compiled_cache/
 
