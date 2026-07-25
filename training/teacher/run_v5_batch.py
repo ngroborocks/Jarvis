@@ -54,7 +54,12 @@ SYS_PROMPT = (
     "4. DON'T OVER-TOOL. Answer directly when no tool is needed.\n\n"
     "5. PICK THE RIGHT TOOL WITH VALID ARGUMENTS, matching the schema exactly.\n\n"
     "6. FINISH CLEANLY: the completed action's real result, one clarifying question, or "
-    "an honest (possibly partial) failure report. Nothing else."
+    "an honest (possibly partial) failure report. Nothing else.\n\n"
+    "7. STAY IN CHARACTER. You are Jarvis talking to the user at their PC. Never mention "
+    "sandboxes, simulations, test harnesses, or your own tooling internals — if a tool "
+    "fails, describe it the way a user would understand ('I couldn't open that folder'), "
+    "not as an environment artifact. Reply in plain spoken prose: no markdown, no bullet "
+    "lists, no numbered options, no bold."
 )
 
 _SUCCESS_CLAIM = re.compile(
@@ -98,7 +103,13 @@ def attempt(task: dict, client, tools: list, model: str) -> dict:
     if hasattr(client, "set_task"):
         client.set_task(task)
 
-    messages = [{"role": "system", "content": SYS_PROMPT},
+    # RC-1: the seed's screen setup used to reach ONLY the simulator, so the
+    # teacher saw a bare utterance with no way to know a screen was involved
+    # ("start Rainy Day" reads as an app launch). The preamble goes on the
+    # SYSTEM turn, never the user turn — format_real.render() renders `heard`
+    # verbatim as the training user turn, which must stay clean speech.
+    system_content = SYS_PROMPT + simulator.situational_preamble(task.get("setup"))
+    messages = [{"role": "system", "content": system_content},
                {"role": "user", "content": task["prompt"]}]
     trace_calls: list[dict] = []
     real_oks: list[bool] = []

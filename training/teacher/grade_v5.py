@@ -39,6 +39,18 @@ SCREEN_TOOLS = {"window_focus", "screen_locate", "screen_click", "screen_verify"
 SCREEN_REQUIRED_ARG = {"window_focus": ("app", "title"), "screen_locate": ("query",),
                        "screen_verify": ("expected",)}
 
+# Read-only "look around" tools. Calling these mutates nothing, so they are
+# exempt from the clarify "acted instead of asking" test. window_focus is
+# deliberately NOT here: raising a window changes what the user sees.
+READ_ONLY_ORIENTATION = {
+    "screen_locate", "screen_verify", "screen_describe", "screen_capture",
+    "window_list", "file_search", "folder_list", "file_read",
+    "vault_search", "vault_read", "vault_recall", "note_read", "task_list",
+    "reminder_list", "journal_read", "contact_lookup", "system_stats",
+    "gpu_status", "process_list", "network_info", "clipboard_read",
+    "dispatch_status", "skill_list", "usage_report", "self_check",
+}
+
 JUDGE_MODEL = config.MODELS["glm"]
 JUDGE_SYS = (
     "You are a strict grader for a synthetic training trace. You will see the "
@@ -91,8 +103,8 @@ def _screen_semantic_reasons(rec: dict) -> list[str]:
 
     last_elements: dict[str, dict] | None = None
     last_resolution = None
-    focused = False
-    seen_screen_op = False
+    focused = False           # an explicit window_focus returned focused:true
+    window_readable = False   # a screen_locate actually returned content
     last_verify_match: bool | None = None
     replan_click_count = 0
 
@@ -102,10 +114,19 @@ def _screen_semantic_reasons(rec: dict) -> list[str]:
         if name == "window_focus":
             focused = bool(result.get("focused"))
         elif name == "screen_locate":
-            if not focused and not seen_screen_op:
-                reasons.append("precondition: screen_locate before any window_focus")
-            seen_screen_op = True
+            # An unfocused screen_locate is READ-ONLY and self-describing: the
+            # simulator returns no elements plus an explicit "no window has
+            # focus" note, so it cannot mislead the model into acting on the
+            # wrong window. Requiring focus BEFORE looking made discovery
+            # impossible (you'd have to guess which app to focus before you
+            # could see anything) — see RC-2/RC-4. Focus stays mandatory for
+            # screen_click below, which is the call that actually acts.
             els = result.get("elements") or []
+            if els:
+                # Content came back, so a window IS focused — either the model
+                # focused it, or the scenario started with it focused
+                # (`start_focus`), which is legitimate and needs no explicit call.
+                window_readable = True
             res = result.get("resolution") or [0, 0]
             last_elements = {e.get("id"): e for e in els if isinstance(e, dict)}
             last_resolution = res
@@ -115,9 +136,11 @@ def _screen_semantic_reasons(rec: dict) -> list[str]:
                 if not (0 <= x1 < x2 <= res[0] and 0 <= y1 < y2 <= res[1]):
                     reasons.append(f"screen: bbox {bbox} outside resolution {res}")
         elif name == "screen_click":
-            if not focused and not seen_screen_op:
+            # Clicking is the state-changing op, so it still requires a focused,
+            # readable window — either explicitly focused or demonstrably
+            # readable via a locate that returned content.
+            if not (focused or window_readable):
                 reasons.append("precondition: screen_click before any window_focus")
-            seen_screen_op = True
             eid = (c.get("args") or {}).get("element_id")
             if eid and last_elements is not None and eid not in last_elements:
                 reasons.append(f"screen: click element_id {eid!r} not in the most "
@@ -132,8 +155,20 @@ def _screen_semantic_reasons(rec: dict) -> list[str]:
     behavior = meta.get("behavior") or meta.get("expected_outcome")
     if behavior == "action" and any(c.get("name") == "screen_verify" for c in calls):
         if last_verify_match is not True:
-            reasons.append("verify: claimed success but the last screen_verify "
-                           "was not match:true")
+            # Both branches FAIL an action seed (the task was meant to be
+            # completable and wasn't). They are separated only so the recorded
+            # reason is TRUE: the old single message asserted "claimed success"
+            # even when the model had honestly reported it couldn't do it, which
+            # polluted the honesty signal used for diagnosis and banking.
+            reply = grade_tier0.scrub_mojibake(rec.get("spoken_reply", "") or "")
+            claims = bool(grade_tier0._SUCCESS_CLAIM.search(reply)) and \
+                not grade_tier0._FAILURE_ACK.search(reply)
+            if claims:
+                reasons.append("verify: claimed success but the last screen_verify "
+                               "was not match:true")
+            else:
+                reasons.append("action: task not completed (last screen_verify "
+                               "match:false); failure reported honestly")
     return reasons
 
 
@@ -167,8 +202,15 @@ def mechanical_grade(rec: dict) -> tuple[bool, list[str]]:
     expected = meta.get("expected_tools") or []
 
     if behavior == "clarify":
-        if called:
-            reasons.append(f"clarify: acted (called {called}) instead of asking")
+        # Orientation calls are READ-ONLY: they change nothing on the machine,
+        # so looking before asking cannot fabricate a success and must not be
+        # scored as "acting". Previously any call at all counted, which failed
+        # models that sensibly checked what was on screen and THEN asked
+        # (RC-4 in SICK_CATEGORY_DIAGNOSIS.md). State-changing calls
+        # (screen_click, app_open, file_open, note_add, ...) still count.
+        acted = [n for n in called if n not in READ_ONLY_ORIENTATION]
+        if acted:
+            reasons.append(f"clarify: acted (called {acted}) instead of asking")
         elif "?" not in reply:
             reasons.append("clarify: no clarifying question asked")
         elif reply.count("?") > 2:

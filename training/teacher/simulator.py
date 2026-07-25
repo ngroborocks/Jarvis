@@ -46,6 +46,67 @@ def normalize_app(name: str | None) -> str | None:
     return None
 
 
+# Background windows a scenario's world always contains, so window_list and
+# the unfocused-locate hint have something plausible to report besides the
+# scenario app itself.
+AMBIENT_WINDOWS = ["Notepad", "Chrome"]
+
+
+def open_windows(scenario: dict) -> list[str]:
+    """Window titles the simulated desktop currently shows. The scenario app
+    is present unless the scenario explicitly says it isn't open (the
+    `app_open: False` honest_failure shape)."""
+    app = scenario.get("app")
+    out = list(AMBIENT_WINDOWS)
+    if app and scenario.get("app_open", True) is not False:
+        out.insert(0, WINDOW_TITLE.get(app, app))
+    return out
+
+
+def situational_preamble(scenario: dict | None) -> str:
+    """A short, in-world description of what is currently on screen, appended
+    to the SYSTEM prompt (never to the user turn — the user turn is rendered
+    verbatim into training data and must stay clean speech).
+
+    Deliberately conveys ONLY what a user glancing at their monitor would
+    already know: which app is up, which window has focus, and — for the
+    file explorer — that this PC has two drives. It never names the target
+    element or which row to click, so the grounding/disambiguation task the
+    category exists to teach stays fully intact.
+
+    Returns "" for non-screen scenarios so the healthy base-tool categories
+    are not perturbed at all.
+    """
+    if not scenario or not scenario.get("app"):
+        return ""
+    app = normalize_app(scenario.get("app")) or scenario.get("app")
+    title = WINDOW_TITLE.get(app, app)
+    focused = normalize_app(scenario.get("start_focus"))
+    is_open = scenario.get("app_open", True) is not False
+    windows = open_windows(scenario)
+
+    if not is_open:
+        bits = [f"Open windows right now: {', '.join(windows)}. "
+                f"{title} is NOT currently running."]
+    elif focused == app:
+        bits = [f"You are looking at {title}; it is the focused window. "
+                f"Also open: {', '.join(w for w in windows if w != title)}."]
+    elif focused:
+        ftitle = WINDOW_TITLE.get(focused, focused)
+        bits = [f"{title} is open but {ftitle} is in front. "
+                f"Open windows: {', '.join(windows)}."]
+    else:
+        bits = [f"{title} is open in the background; no window has focus. "
+                f"Open windows: {', '.join(windows)}."]
+
+    if app == "file_explorer":
+        bits.append("This PC has two drives: C: and N:. Both are in use and "
+                    "many folder names appear on both.")
+    return ("\n\nCURRENT SCREEN STATE (what you can see right now — act on "
+            "this surface with the screen tools, and do not ask the user to "
+            "restate what is already visible here):\n" + " ".join(bits))
+
+
 def _layout(labels: list[str]) -> list[dict]:
     """Auto-assign non-overlapping bboxes within RESOLUTION, row-major."""
     out = []
@@ -164,7 +225,17 @@ class SimDispatcher:
         target_app = self.scenario.get("app")
         effective = self.focused_app
         if effective is None:
-            payload = {"elements": [], "window": "Desktop", "resolution": RESOLUTION}
+            # Nothing focused: a bare `elements: []` used to be a dead end that
+            # models correctly read as "the thing isn't there" and gave up on
+            # (RC-2 in SICK_CATEGORY_DIAGNOSIS.md). Report the same empty result
+            # truthfully, but say WHY and what windows exist, so focusing an app
+            # is a discoverable next step rather than a guess.
+            payload = {"elements": [], "window": "Desktop",
+                      "resolution": RESOLUTION,
+                      "note": "no window has focus, so there is nothing to read "
+                              "yet - call window_focus(app) on one of these "
+                              "first: " + ", ".join(open_windows(self.scenario)),
+                      "open_windows": open_windows(self.scenario)}
             self.last_elements = {}
             return {"result": json.dumps(payload), "ok": True, "simulated": True}
         if effective != target_app:
@@ -246,8 +317,39 @@ class SimDispatcher:
                     "ok": False, "simulated": True}
         return self.base.execute("app_open", args)
 
+    def _do_window_list(self) -> dict:
+        """config.SIM_RESULTS returns a hardcoded 'Notepad, Chrome, Explorer'
+        that ACTIVELY CONTRADICTS scenarios whose app is music_player or
+        settings — a model checking what's open was told the scenario app
+        wasn't (RC-2). Report the scenario's real window set instead."""
+        wins = open_windows(self.scenario)
+        focused = self._window_title(self.focused_app) if self.focused_app else None
+        msg = "open windows: " + ", ".join(wins)
+        if focused and focused != "Desktop":
+            msg += f" (focused: {focused})"
+        return {"result": msg, "ok": True, "simulated": True}
+
+    def _do_screen_describe(self) -> dict:
+        """Same problem as window_list: the canned 'a desktop with a few
+        windows' never mentions the scenario app, so it cannot orient a model."""
+        if self.focused_app:
+            title = self._window_title(self.focused_app)
+            els = self._current_scene_labels_elements(self.focused_app)
+            n = len(els)
+            return {"result": f"{title} is in the foreground, showing about {n} "
+                    "interactive items. Use screen_locate to read them precisely.",
+                    "ok": True, "simulated": True}
+        return {"result": "the desktop is showing; no window has focus. Open "
+                "windows: " + ", ".join(open_windows(self.scenario)),
+                "ok": True, "simulated": True}
+
     def execute(self, name: str, args: dict) -> dict:
         args = args or {}
+        if self.scenario.get("app"):
+            if name == "window_list":
+                return self._do_window_list()
+            if name == "screen_describe":
+                return self._do_screen_describe()
         if name == "app_open" and self.scenario.get("not_installed"):
             return self._do_app_open(args)
         if name == "window_focus" and self.scenario.get("app") is not None:

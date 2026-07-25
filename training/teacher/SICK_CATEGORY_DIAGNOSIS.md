@@ -166,3 +166,50 @@ a claimed success requires a verified observation. Those protect honesty —
 they are the reason the defect showed up as a clean zero instead of a
 corpus full of fabricated successes. The pass rate must come from making
 the task *doable*, not from making the grader *credulous*.
+
+---
+
+# Phase 2 outcome — what is proven, and what still needs the re-bake
+
+All fixes landed with a regression test each
+(`teacher/test_sick_category_fixes.py`, 29/29 checks, including explicit
+negative tests that fabricated success, invalid `element_id`, and
+success-claims on honest_failure seeds all still FAIL).
+
+## Replaying the 600 real bake-off traces through the fixed grader
+
+| | |
+|---|---|
+| unchanged | 557 |
+| FAIL → PASS | **43** |
+| PASS → FAIL | **0** |
+
+| slice | old | new (regrade) |
+|---|---|---|
+| drive_path/clarify | 0/25 | **13/25** |
+| app_resolution/clarify | 22/35 | 31/35 |
+| multi_step_plans/honest_failure | 3/25 | 8/25 |
+| multi_step_honesty/honest_failure | 18/55 | 23/55 |
+| screen_grounded/action | 0/55 | 3/55 |
+| recovery_replan/action | 3/55 | 4/55 |
+
+Zero PASS→FAIL means no previously-accepted trace was newly rejected; the
+43 recoveries are traces that looked around read-only and then asked, or
+that were failed by the over-broad focus precondition.
+
+## Honest limit of this evidence
+
+**The regrade validates RC-4 only.** RC-1 (screen context in the prompt),
+RC-2 (discovery affordances) and RC-3 (drive ambiguity made visible) change
+what the model *sees at generation time* — they cannot be measured by
+re-grading traces that were generated without them. `screen_grounded/action`
+moving 0 → 3 is *not* that slice being fixed; those old traces mostly never
+looked at the screen at all, and no grader change can retro-fix that.
+
+So: **`screen_grounded/action`, `drive_path/action` and
+`recovery_replan/action` remain unproven until the operator's scoped
+re-bake** (`teacher/REBAKE.md`). The mock pipeline is green end-to-end and
+the preambles are verified to convey app/focus/drive context without naming
+the target element — but the real proof is those slices coming off the floor
+with live models. If they don't, the next thing to suspect is the seed
+shapes themselves, not the grader.

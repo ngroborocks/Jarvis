@@ -78,11 +78,19 @@ trace can claim success.
 
 ### `window_focus(app: str) -> {focused, active_window}` — precondition
 
-- MUST be called (and must return `focused: true`) before any `screen_locate`
-  or `screen_click` targeting that app. A `screen_locate`/`screen_click` call
-  with no prior successful `window_focus` on that app in the scenario, or
-  the most recent `window_focus` for that app having returned
-  `focused: false`, is graded as a precondition violation.
+- A window must be focused and readable before `screen_click` acts on it.
+  A `screen_click` with no prior successful `window_focus` **and** no prior
+  `screen_locate` that actually returned elements is graded as a
+  precondition violation. (A scenario may start with an app already focused
+  via `start_focus`, in which case a locate returning content is itself
+  proof of focus and no explicit `window_focus` call is required.)
+- `screen_locate` is **read-only and exempt** from this precondition.
+  Calling it with nothing focused returns no elements plus an explicit
+  `note`/`open_windows` payload saying so, which cannot mislead the model
+  into acting on the wrong window — and requiring focus *before* looking
+  would make discovery impossible, since the model would have to guess which
+  app to focus before it could see anything. (Revised 2026-07-25 after the
+  bake-off; see `teacher/SICK_CATEGORY_DIAGNOSIS.md` RC-2/RC-4.)
 - Returns `focused: false` when the app isn't open in the scenario (the model
   must recover: open it first, or report the failure — never skip straight to
   locate/click on a window that was never focused).
