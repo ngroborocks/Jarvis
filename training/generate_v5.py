@@ -27,7 +27,7 @@ import os
 import subprocess
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -53,6 +53,19 @@ CATEGORY_PROVIDER = {
     "drive_path": "minimax", "recovery_replan": "minimax",
     "app_resolution": "minimax", "multi_step_honesty": "deepseek",
 }
+
+
+def clear_stale_pause() -> None:
+    """A leftover PAUSE sentinel from a prior run (esp. a hard-killed one that
+    never got to clean up) makes every run_v5_batch.py worker exit 0 WITHOUT
+    processing anything — silently, since exit 0 looks identical to a normal
+    successful leg. A fresh invocation always means "go", so clear it here
+    rather than let it silently no-op the whole run."""
+    if config.PAUSE_SENTINEL.exists():
+        print(f"[gen] WARNING: stale PAUSE sentinel found at "
+              f"{config.PAUSE_SENTINEL} (from a prior interrupted run) — "
+              "removing it so this run actually executes")
+        config.PAUSE_SENTINEL.unlink()
 PASS_TARGETS = {"multi_step_plans": 2400, "screen_grounded": 3000, "drive_path": 1000,
                 "recovery_replan": 1200, "app_resolution": 600, "multi_step_honesty": 800}
 CHECKPOINT_EVERY = 200
@@ -61,8 +74,20 @@ OPUS_WARN_USD = 25.0
 OPUS_CAP_USD = 40.0
 
 
+# Preference order for the cross_primary fallback tier. Generalizes past the
+# original two-provider (deepseek/minimax) design so a --provider-map that
+# assigns a category to any bake-off winner (glm/kimi/qwen/...) still has a
+# sane "try a different provider" fallback — first entry that isn't the
+# primary wins, which reproduces the original deepseek<->minimax behavior
+# exactly when CATEGORY_PROVIDER is untouched.
+CROSS_PREFERENCE = ["deepseek", "minimax", "glm", "kimi", "qwen"]
+
+
 def other_primary(p: str) -> str:
-    return "minimax" if p == "deepseek" else "deepseek"
+    for cand in CROSS_PREFERENCE:
+        if cand != p:
+            return cand
+    return p
 
 
 def read_jsonl(p: Path) -> list[dict]:
@@ -103,8 +128,9 @@ def dry_run(args) -> int:
         print("  NO SEEDS FOUND - run teacher/make_v5_seeds.py first")
         return 1
 
-    print(f"\n  concurrency plan: deepseek x{args.workers_deepseek}, "
-          f"minimax x{args.workers_minimax} (simultaneous)")
+    providers = sorted(set(CATEGORY_PROVIDER.values()))
+    plan = ", ".join(f"{p} x{workers_for_provider(p, args)}" for p in providers)
+    print(f"\n  concurrency plan: {plan} (simultaneous)")
     print(f"  fallback chain: primary -> cross_primary -> opus_rescue "
           f"(cap ${OPUS_CAP_USD}, warn ${OPUS_WARN_USD})")
     print(f"  main run budget cap: ${args.cap}")
@@ -149,6 +175,7 @@ def _stratified_sample(recs: list[dict], n: int) -> list[dict]:
 
 # ============================================================ mock-teacher ==
 def mock_run(args) -> int:
+    clear_stale_pause()
     print(f"[mock] running {args.mock_limit} seeds/category through the FULL "
           "pipeline (gen -> grade -> bank), zero real API calls\n")
     seeds = load_all_seeds()
@@ -205,11 +232,27 @@ def mock_run(args) -> int:
 
 
 # ============================================================== real run ====
-def make_shards(seeds: dict[str, list[dict]], n_deep: int, n_mini: int
-                ) -> list[tuple[str, str, Path]]:
+def workers_for_provider(provider: str, args) -> int:
+    """--workers-deepseek/--workers-minimax stay the explicit knobs for the
+    two original providers; any OTHER provider a --provider-map override
+    introduces (glm/kimi/qwen/...) uses --workers-per-provider."""
+    if provider == "deepseek":
+        return args.workers_deepseek
+    if provider == "minimax":
+        return args.workers_minimax
+    return args.workers_per_provider
+
+
+def make_shards(seeds: dict[str, list[dict]], args) -> list[tuple[str, str, Path]]:
+    """Generic over WHATEVER providers CATEGORY_PROVIDER currently maps to —
+    not hardcoded to deepseek/minimax, so a --provider-map override that
+    assigns a category to any other candidate still gets workers spawned for
+    it (a category whose provider is silently unscheduled is a real bug: its
+    seeds would just never run)."""
     SHARD_DIR.mkdir(exist_ok=True)
     out = []
-    for provider, n in (("deepseek", n_deep), ("minimax", n_mini)):
+    for provider in sorted(set(CATEGORY_PROVIDER.values())):
+        n = workers_for_provider(provider, args)
         cats = [c for c, p in CATEGORY_PROVIDER.items() if p == provider]
         pool: list[dict] = []
         for c in cats:
@@ -292,6 +335,7 @@ def write_checkpoint(state: dict) -> None:
 
 
 def real_run(args) -> int:
+    clear_stale_pause()
     key = harness.openrouter_key()
     if not key:
         print("no OPENROUTER_API_KEY - cannot run (set it in Jarvis/.env)")
@@ -301,11 +345,12 @@ def real_run(args) -> int:
     t0 = time.time()
     seeds = load_all_seeds()
     total_seeds = sum(len(v) for v in seeds.values())
-    shards = make_shards(seeds, args.workers_deepseek, args.workers_minimax)
+    shards = make_shards(seeds, args)
     prefixes = [(t, p) for t, p, _ in shards]
 
-    harness.notify("v5 dataset", f"START: {total_seeds} seeds, "
-                   f"{args.workers_deepseek} deepseek + {args.workers_minimax} minimax "
+    providers = sorted(set(CATEGORY_PROVIDER.values()))
+    worker_summary = ", ".join(f"{workers_for_provider(p, args)} {p}" for p in providers)
+    harness.notify("v5 dataset", f"START: {total_seeds} seeds, {worker_summary} "
                    "workers", tags="rocket")
 
     grade_cache: dict = {}
@@ -374,7 +419,7 @@ def real_run(args) -> int:
     # --- cross_primary retry: seeds whose PRIMARY attempt failed ------------
     fails = [g for g in grade_cache.values() if g["result"] == "FAIL"]
     seeds_by_id = {s2["id"]: s2 for cat in seeds.values() for s2 in cat}
-    by_other_provider: dict[str, list[dict]] = {"deepseek": [], "minimax": []}
+    by_other_provider: dict[str, list[dict]] = defaultdict(list)
     for g in fails:
         seed = seeds_by_id.get(g["task_id"])
         if not seed:
@@ -490,8 +535,9 @@ def write_report(final: dict, seeds: dict, total_seeds: int, elapsed_s: float,
                  f"${OPUS_CAP_USD}, warned at ${OPUS_WARN_USD})\n")
 
     lines.append("## Concurrency + wall-clock\n")
-    lines.append(f"- deepseek workers: {args.workers_deepseek}, minimax workers: "
-                 f"{args.workers_minimax} (simultaneous)")
+    providers = sorted(set(CATEGORY_PROVIDER.values()))
+    plan = ", ".join(f"{p} x{workers_for_provider(p, args)}" for p in providers)
+    lines.append(f"- workers: {plan} (simultaneous)")
     lines.append(f"- elapsed: {elapsed_s / 60:.1f} min\n")
 
     guard_stats_path = TEACHER / "v5_seeds_guard_stats.json"
@@ -516,6 +562,30 @@ def write_report(final: dict, seeds: dict, total_seeds: int, elapsed_s: float,
     print(f"[report] wrote {HERE / 'DATASET_V5_REPORT.md'}")
 
 
+def apply_provider_map(path: str) -> None:
+    """Override CATEGORY_PROVIDER at runtime from a bake-off winners file
+    (training/teacher/bakeoff_provider_map.json: {category: provider key}).
+    Merges over the in-code default rather than replacing it wholesale — a
+    category the map doesn't mention keeps its default provider — and the
+    in-code CATEGORY_PROVIDER dict literal itself is never edited; this is
+    strictly a runtime override the operator opts into per invocation."""
+    global CATEGORY_PROVIDER
+    p = Path(path)
+    if not p.is_file():
+        raise SystemExit(f"--provider-map {path}: file not found")
+    overrides = json.loads(p.read_text(encoding="utf-8"))
+    unknown_cats = set(overrides) - set(CATEGORY_PROVIDER)
+    if unknown_cats:
+        raise SystemExit(f"--provider-map {path}: unknown categories {unknown_cats}")
+    unknown_providers = set(overrides.values()) - set(config.MODELS)
+    if unknown_providers:
+        raise SystemExit(f"--provider-map {path}: unknown provider(s) "
+                         f"{unknown_providers} (not in config.MODELS)")
+    CATEGORY_PROVIDER = {**CATEGORY_PROVIDER, **overrides}
+    print(f"[provider-map] applied {path}: {overrides}")
+    print(f"[provider-map] effective CATEGORY_PROVIDER: {CATEGORY_PROVIDER}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -523,6 +593,13 @@ def main() -> int:
     ap.add_argument("--mock-limit", type=int, default=5)
     ap.add_argument("--workers-deepseek", type=int, default=10)
     ap.add_argument("--workers-minimax", type=int, default=10)
+    ap.add_argument("--workers-per-provider", type=int, default=10,
+                    help="worker count for any provider introduced via "
+                    "--provider-map that isn't deepseek/minimax")
+    ap.add_argument("--provider-map", default=None,
+                    help="path to a {category: provider} JSON (e.g. "
+                    "teacher/bakeoff_provider_map.json) overriding the default "
+                    "CATEGORY_PROVIDER assignment for this run only")
     ap.add_argument("--cap", type=float, default=90.0,
                     help="total $ ceiling for the main legs + retries (opus "
                     "rescue has its own separate cap)")
@@ -531,6 +608,9 @@ def main() -> int:
     ap.add_argument("--no-judge", action="store_true",
                     help="mechanical-only grading (no LLM verifier calls)")
     args = ap.parse_args()
+
+    if args.provider_map:
+        apply_provider_map(args.provider_map)
 
     if args.dry_run:
         return dry_run(args)

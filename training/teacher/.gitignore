@@ -1,6 +1,8 @@
 sandbox/
 progress/
 shards_v5/
+shards_bakeoff/
+bakeoff_checkpoint.json
 logs_*.txt
 __pycache__/
 *.pyc

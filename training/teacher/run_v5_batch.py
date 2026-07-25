@@ -192,7 +192,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--teacher", required=True, choices=list(config.MODELS))
     ap.add_argument("--tier", default="primary",
-                    choices=["primary", "cross_primary", "opus_rescue"])
+                    choices=["primary", "cross_primary", "opus_rescue", "bakeoff"])
     ap.add_argument("--seeds", required=True)
     ap.add_argument("--prefix", required=True)
     ap.add_argument("--limit", type=int, default=0)
