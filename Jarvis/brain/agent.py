@@ -35,6 +35,7 @@ _SAFE_TOOLS = (
     "window_restore", "window_maximize", "window_focus", "window_close",
     "file_search", "file_open", "file_read", "folder_list", "screen_capture",
     "screen_describe",      # the model's EYES — local VLM reads the screen
+    "screen_locate",        # EYES+coords — returns element boxes (read-only)
     "screen_click",         # its HANDS — vision-located click (danger targets
                             # confirm-gate inside the tool)
     "note_add", "note_read",  # real notes — kills the "note added" confab
@@ -65,6 +66,7 @@ _ARG_NAME = {
     "window_close": "title",
     "file_search": "query", "file_open": "path", "file_read": "path",
     "folder_list": "path", "obs_scene": "name", "screen_click": "target",
+    "screen_locate": "query",
     "note_add": "text",
     "task_add": "text", "task_done": "spec",
     "journal_add": "text", "reminder_add": "text", "flashcard_add": "spec",
