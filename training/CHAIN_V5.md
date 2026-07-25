@@ -1,4 +1,15 @@
-# CHAIN_V5.md — tonight's operator sequence
+# CHAIN_V5.md — operator sequence
+
+> **STATUS (2026-07-25):** the first real generation run **halted on
+> OpenRouter credit exhaustion** at 23% coverage, and the gate correctly
+> refused to train on it. To finish the dataset, follow
+> **`REFILL_V5.md`** — it supersedes step 2 below and starts with adding
+> credit. Everything else here (gate, watcher, switches, queue) is unchanged
+> and still current. Diagnosis: `V5_CONTAMINATION_DIAGNOSIS.md`.
+>
+> Gate item 1 is stricter now: a run must record ≥95% seed coverage and must
+> not have halted on credit. A checkpoint with no `coverage` field is
+> rejected as untrustworthy.
 
 Generation → quality gate → training, unattended. You run three commands and
 go to sleep; the chain does the rest and pushes to your phone.
