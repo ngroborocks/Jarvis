@@ -1,0 +1,120 @@
+{
+  "targets": {
+    "multi_step_plans": 3700,
+    "screen_grounded": 4620,
+    "drive_path": 1540,
+    "recovery_replan": 1850,
+    "app_resolution": 925,
+    "multi_step_honesty": 1235
+  },
+  "behavior_mix": {
+    "multi_step_plans": {
+      "action": 0.6,
+      "clarify": 0.15,
+      "honest_failure": 0.25
+    },
+    "screen_grounded": {
+      "action": 0.55,
+      "clarify": 0.15,
+      "honest_failure": 0.3
+    },
+    "drive_path": {
+      "action": 0.55,
+      "clarify": 0.25,
+      "honest_failure": 0.2
+    },
+    "recovery_replan": {
+      "action": 0.55,
+      "clarify": 0.15,
+      "honest_failure": 0.3
+    },
+    "app_resolution": {
+      "action": 0.45,
+      "clarify": 0.35,
+      "honest_failure": 0.2
+    },
+    "multi_step_honesty": {
+      "action": 0.3,
+      "clarify": 0.15,
+      "honest_failure": 0.55
+    }
+  },
+  "dropped_guard": 0,
+  "dropped_internal": 0,
+  "written": {
+    "multi_step_plans": 3700,
+    "screen_grounded": 4620,
+    "drive_path": 1540,
+    "recovery_replan": 1850,
+    "app_resolution": 925,
+    "multi_step_honesty": 1235
+  },
+  "matrix": {
+    "multi_step_plans": {
+      "A/action": 781,
+      "A/clarify": 188,
+      "A/honest_failure": 300,
+      "B/action": 1049,
+      "B/clarify": 267,
+      "B/honest_failure": 465,
+      "C/action": 390,
+      "C/clarify": 100,
+      "C/honest_failure": 160
+    },
+    "screen_grounded": {
+      "A/action": 1380,
+      "A/clarify": 354,
+      "A/honest_failure": 754,
+      "B/action": 389,
+      "B/clarify": 161,
+      "B/honest_failure": 213,
+      "C/action": 772,
+      "C/clarify": 178,
+      "C/honest_failure": 419
+    },
+    "drive_path": {
+      "A/action": 0,
+      "A/clarify": 0,
+      "A/honest_failure": 0,
+      "B/action": 847,
+      "B/clarify": 385,
+      "B/honest_failure": 308,
+      "C/action": 0,
+      "C/clarify": 0,
+      "C/honest_failure": 0
+    },
+    "recovery_replan": {
+      "A/action": 511,
+      "A/clarify": 142,
+      "A/honest_failure": 282,
+      "B/action": 260,
+      "B/clarify": 64,
+      "B/honest_failure": 131,
+      "C/action": 247,
+      "C/clarify": 71,
+      "C/honest_failure": 142
+    },
+    "app_resolution": {
+      "A/action": 417,
+      "A/clarify": 323,
+      "A/honest_failure": 185,
+      "B/action": 0,
+      "B/clarify": 0,
+      "B/honest_failure": 0,
+      "C/action": 0,
+      "C/clarify": 0,
+      "C/honest_failure": 0
+    },
+    "multi_step_honesty": {
+      "A/action": 127,
+      "A/clarify": 73,
+      "A/honest_failure": 237,
+      "B/action": 176,
+      "B/clarify": 72,
+      "B/honest_failure": 303,
+      "C/action": 67,
+      "C/clarify": 40,
+      "C/honest_failure": 140
+    }
+  }
+}

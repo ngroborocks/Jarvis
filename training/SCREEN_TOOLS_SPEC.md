@@ -102,6 +102,14 @@ identical labels (`"Play"` vs `"Play All"`), off-scene decoys, and — for
 both `C:\` and `N:\`) that force the model to disambiguate from the prompt
 rather than grab the first match.
 
+Beyond the small hardcoded fallback catalog above (used for whatever *other*
+app happens to be focused, i.e. wrong-window content), most seeds carry their
+OWN `elements` label list directly in `sim_scenario` — generated from value
+pools in `make_v5_seeds.py` — so scenario variety scales with the seed
+generator's template x value-pool combinatorics, not with a fixed scene
+count. `target_element` / `missing_element` reference positions in that list
+(`"el_<i+1>"`).
+
 ## Contamination guard
 
 Every generated `screen_grounded` / `drive_path` / `recovery_replan` prompt is

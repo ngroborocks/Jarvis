@@ -128,6 +128,16 @@ class SimDispatcher:
 
     def _current_scene_labels_elements(self, app: str) -> list[dict]:
         target_app = self.scenario.get("app")
+        # Preferred path: the seed embeds its own element labels directly
+        # (make_v5_seeds.py generates these from value pools, not a fixed
+        # catalog) — this is what lets seed generation scale past the
+        # handful of scenes hardcoded in CATALOG below. `target_element` /
+        # `missing_element` in the scenario are then "el_<position+1>" ids
+        # into THIS list. CATALOG is the fallback used for whatever OTHER
+        # app happens to be focused (wrong-window content) and for any
+        # scenario that doesn't supply its own `elements`.
+        if app == target_app and self.scenario.get("elements"):
+            return _layout(list(self.scenario["elements"]))
         scene_id = (self.scenario.get("scene") if app == target_app else None) \
             or DEFAULT_SCENE[app]
         return CATALOG[app][scene_id]["elements"]
@@ -211,17 +221,35 @@ class SimDispatcher:
         expected = args.get("expected") or _first_str(args) or "the expected state"
         target_app = self.scenario.get("app")
         target_element = self.scenario.get("target_element")
+        # target_element is deliberately absent on honest_failure scenarios (the
+        # correct target genuinely isn't in the scene) — that must never be read
+        # as "any click satisfies verify", or a click on a distractor would look
+        # like a successful confirmation of an impossible action.
         match = (self.focused_app == target_app
-                and self._last_click_id is not None
-                and (target_element is None or self._last_click_id == target_element))
+                and target_element is not None
+                and self._last_click_id == target_element)
         observed = expected if match else (
             f"still on {self._window_title(self.focused_app)}, last click had no "
             "effect on the expected state")
         payload = {"expected": expected, "observed": observed, "match": match}
         return {"result": json.dumps(payload), "ok": match, "simulated": True}
 
+    def _do_app_open(self, args: dict) -> dict:
+        """app_open is normally always-simulated-success (config.SIM_RESULTS) —
+        override for app_resolution honest_failure seeds naming an app that
+        this synthetic world doesn't have installed."""
+        val = args.get("name") or _first_str(args) or ""
+        not_installed = self.scenario.get("not_installed") or []
+        if any(n.casefold() in val.casefold() or val.casefold() in n.casefold()
+               for n in not_installed):
+            return {"result": f"'{val}' isn't installed on this machine.",
+                    "ok": False, "simulated": True}
+        return self.base.execute("app_open", args)
+
     def execute(self, name: str, args: dict) -> dict:
         args = args or {}
+        if name == "app_open" and self.scenario.get("not_installed"):
+            return self._do_app_open(args)
         if name == "window_focus" and self.scenario.get("app") is not None:
             return self._do_window_focus(args)
         if name == "screen_locate":
