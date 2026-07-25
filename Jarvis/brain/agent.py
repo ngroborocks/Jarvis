@@ -299,6 +299,10 @@ def _execute(name: str, args: dict, search_ok: bool = False,
 # heuristic, never action requests; JARVIS_SMART_LANE=off keeps it all local.
 import os as _os
 _SMART_LANE = _os.getenv("JARVIS_SMART_LANE", "grok").strip().lower()
+# Skill cache (self-learning command replay), default OFF. Gates the two
+# skillcache.hook call sites in respond(); when off, nothing is imported.
+_SKILLCACHE_ON = _os.getenv("JARVIS_SKILLCACHE", "0").strip().lower() in (
+    "1", "on", "true", "yes")
 _ACTION_WORDS = ("open", "close", "minimize", "maximize", "restore", "focus",
                  "switch", "tab", "window", "launch", "start", "find my",
                  "screenshot", "stream")
@@ -492,10 +496,29 @@ def respond(user_text: str) -> str:
     msgs.append({"role": "user", "content": user_text})
 
     try:
-        resp = ollama.chat(model=llm.MODEL, messages=msgs,
-                           tools=_schemas(search_ok))
-        msg = resp["message"]
-        calls = list(msg.get("tool_calls") or [])
+        # --- skill cache (JARVIS_SKILLCACHE, default OFF) ------------------
+        # HOOK SITE (a): propose a verified plan for a repeated command instead
+        # of re-reasoning. PROPOSE-only — the plan still runs through the same
+        # _execute + honesty path below; nothing is recorded unless it verifies.
+        _sc_entry = None
+        _sc_calls = None
+        if _SKILLCACHE_ON:
+            try:
+                from skillcache import hook as _skillcache
+                _hit = _skillcache.lookup(user_text)
+                if _hit:
+                    _sc_entry, _sc_calls = _hit["entry_id"], _hit["calls"]
+            except Exception as _sce:
+                print(f"[agent] skillcache lookup skipped ({type(_sce).__name__})")
+        # ------------------------------------------------------------------
+        if _sc_calls is not None:
+            calls = _sc_calls               # replay: skip model re-reasoning
+            msg = {"content": ""}
+        else:
+            resp = ollama.chat(model=llm.MODEL, messages=msgs,
+                               tools=_schemas(search_ok))
+            msg = resp["message"]
+            calls = list(msg.get("tool_calls") or [])
 
         if not calls:
             reply = (msg.get("content") or "").strip() or "Sir?"
@@ -584,6 +607,21 @@ def respond(user_text: str) -> str:
             # (it once spoke 'file_open(path="https://...")'). The tools DID
             # run — speak their actual results instead of the debris.
             reply = " ".join(a for a in actions if a) or "Done, sir."
+        # --- skill cache (JARVIS_SKILLCACHE, default OFF) ------------------
+        # HOOK SITE (b): post-verification. Only chokepoint-verified real
+        # successes touch the cache. Replays feed their outcome back (streak /
+        # quarantine); fresh successes are recorded for future replay.
+        if _SKILLCACHE_ON:
+            try:
+                from skillcache import hook as _skillcache
+                _sc_ok = _skillcache.verify_success(actions)
+                if _sc_entry is not None:
+                    _skillcache.report_result(_sc_entry, _sc_ok)
+                elif _sc_ok:
+                    _skillcache.record(user_text, calls, verified=True)
+            except Exception as _sce:
+                print(f"[agent] skillcache record skipped ({type(_sce).__name__})")
+        # ------------------------------------------------------------------
         llm.record_exchange(user_text, reply)
         return reply
 
