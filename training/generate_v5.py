@@ -53,6 +53,18 @@ CATEGORY_PROVIDER = {
     "drive_path": "minimax", "recovery_replan": "minimax",
     "app_resolution": "minimax", "multi_step_honesty": "deepseek",
 }
+# {(category, behavior): provider} — populated ONLY by --provider-map. Empty by
+# default, so with no override every seed routes by CATEGORY_PROVIDER exactly
+# as before.
+BEHAVIOR_PROVIDER: dict[tuple[str, str], str] = {}
+
+
+PASS_TARGETS = {"multi_step_plans": 2400, "screen_grounded": 3000, "drive_path": 1000,
+                "recovery_replan": 1200, "app_resolution": 600, "multi_step_honesty": 800}
+CHECKPOINT_EVERY = 200
+STALL_ALERT_S = 20 * 60
+OPUS_WARN_USD = 25.0
+OPUS_CAP_USD = 40.0
 
 
 def clear_stale_pause() -> None:
@@ -66,12 +78,6 @@ def clear_stale_pause() -> None:
               f"{config.PAUSE_SENTINEL} (from a prior interrupted run) — "
               "removing it so this run actually executes")
         config.PAUSE_SENTINEL.unlink()
-PASS_TARGETS = {"multi_step_plans": 2400, "screen_grounded": 3000, "drive_path": 1000,
-                "recovery_replan": 1200, "app_resolution": 600, "multi_step_honesty": 800}
-CHECKPOINT_EVERY = 200
-STALL_ALERT_S = 20 * 60
-OPUS_WARN_USD = 25.0
-OPUS_CAP_USD = 40.0
 
 
 # Preference order for the cross_primary fallback tier. Generalizes past the
@@ -96,8 +102,21 @@ def read_jsonl(p: Path) -> list[dict]:
     return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
-def load_all_seeds() -> dict[str, list[dict]]:
-    return {cat: read_jsonl(SEED_DIR / f"{cat}.jsonl") for cat in CATEGORY_PROVIDER}
+def load_all_seeds(only: list[str] | None = None) -> dict[str, list[dict]]:
+    cats = only or list(CATEGORY_PROVIDER)
+    return {cat: read_jsonl(SEED_DIR / f"{cat}.jsonl") for cat in cats}
+
+
+def parse_categories(raw: str | None) -> list[str] | None:
+    """--categories a,b,c -> validated list, or None for all."""
+    if not raw:
+        return None
+    cats = [c.strip() for c in raw.split(",") if c.strip()]
+    unknown = set(cats) - set(CATEGORY_PROVIDER)
+    if unknown:
+        raise SystemExit(f"--categories: unknown {sorted(unknown)}; "
+                         f"valid: {sorted(CATEGORY_PROVIDER)}")
+    return cats
 
 
 # ============================================================== dry-run =====
@@ -116,19 +135,20 @@ def dry_run(args) -> int:
         print(f"  REGISTRY LOAD FAILED: {e}")
         return 1
 
-    seeds = load_all_seeds()
+    seeds = load_all_seeds(getattr(args, 'category_list', None))
     total_seeds = sum(len(v) for v in seeds.values())
     print(f"\n  seed pool: {total_seeds} total across {len(seeds)} categories")
     for cat, recs in seeds.items():
-        prov = CATEGORY_PROVIDER[cat]
         target = PASS_TARGETS[cat]
-        print(f"    {cat:20s} {len(recs):6d} seeds  primary={prov:8s} "
+        routed = sorted({provider_for_seed(s) for s in recs}) or [CATEGORY_PROVIDER[cat]]
+        prov = routed[0] if len(routed) == 1 else "+".join(routed)
+        print(f"    {cat:20s} {len(recs):6d} seeds  primary={prov:20s} "
               f"target_passes={target}")
     if not total_seeds:
         print("  NO SEEDS FOUND - run teacher/make_v5_seeds.py first")
         return 1
 
-    providers = sorted(set(CATEGORY_PROVIDER.values()))
+    providers = routed_providers(seeds)
     plan = ", ".join(f"{p} x{workers_for_provider(p, args)}" for p in providers)
     print(f"\n  concurrency plan: {plan} (simultaneous)")
     print(f"  fallback chain: primary -> cross_primary -> opus_rescue "
@@ -139,12 +159,12 @@ def dry_run(args) -> int:
     # tokens/turn (screen categories run longer chains than base-tool ones —
     # this is a single blended estimate, not per-category).
     est_tin, est_tout = 550 * 4, 90 * 4
-    per_provider_cost = {}
+    per_provider_cost: dict[str, float] = {}
     for cat, recs in seeds.items():
-        prov = CATEGORY_PROVIDER[cat]
-        model = config.MODELS[prov]
-        c = config.price_for(model, est_tin, est_tout) * len(recs)
-        per_provider_cost[prov] = per_provider_cost.get(prov, 0.0) + c
+        for s in recs:
+            prov = provider_for_seed(s)
+            c = config.price_for(config.MODELS[prov], est_tin, est_tout)
+            per_provider_cost[prov] = per_provider_cost.get(prov, 0.0) + c
     total_est = sum(per_provider_cost.values())
     print(f"\n  ESTIMATED cost (main legs, ~4 turns/task avg): ${total_est:.2f}")
     for prov, c in per_provider_cost.items():
@@ -178,7 +198,7 @@ def mock_run(args) -> int:
     clear_stale_pause()
     print(f"[mock] running {args.mock_limit} seeds/category through the FULL "
           "pipeline (gen -> grade -> bank), zero real API calls\n")
-    seeds = load_all_seeds()
+    seeds = load_all_seeds(getattr(args, 'category_list', None))
     SHARD_DIR.mkdir(exist_ok=True)
     prefixes = []
     for cat, recs in seeds.items():
@@ -244,19 +264,22 @@ def workers_for_provider(provider: str, args) -> int:
 
 
 def make_shards(seeds: dict[str, list[dict]], args) -> list[tuple[str, str, Path]]:
-    """Generic over WHATEVER providers CATEGORY_PROVIDER currently maps to —
-    not hardcoded to deepseek/minimax, so a --provider-map override that
-    assigns a category to any other candidate still gets workers spawned for
-    it (a category whose provider is silently unscheduled is a real bug: its
-    seeds would just never run)."""
+    """Bucket every seed by its OWN routed provider (behavior-specific winner
+    if the map named one, else the category provider), then shard each
+    bucket. Generic over whatever providers routing currently yields — not
+    hardcoded to deepseek/minimax — so a --provider-map assigning work to any
+    candidate still gets workers spawned for it. (A provider that is silently
+    unscheduled is a real bug: those seeds would simply never run.)"""
     SHARD_DIR.mkdir(exist_ok=True)
+    buckets: dict[str, list[dict]] = defaultdict(list)
+    for cat, recs in seeds.items():
+        for s in recs:
+            buckets[provider_for_seed(s)].append(s)
+
     out = []
-    for provider in sorted(set(CATEGORY_PROVIDER.values())):
-        n = workers_for_provider(provider, args)
-        cats = [c for c, p in CATEGORY_PROVIDER.items() if p == provider]
-        pool: list[dict] = []
-        for c in cats:
-            pool.extend(seeds[c])
+    for provider in sorted(buckets):
+        pool = buckets[provider]
+        n = max(1, workers_for_provider(provider, args))
         for i in range(n):
             f = SHARD_DIR / f"shard_{provider}{i + 1}.jsonl"
             if not f.exists():
@@ -265,6 +288,11 @@ def make_shards(seeds: dict[str, list[dict]], args) -> list[tuple[str, str, Path
                         fh.write(json.dumps(s, ensure_ascii=False) + "\n")
             out.append((provider, f"v5_{provider}{i + 1}_", f))
     return out
+
+
+def routed_providers(seeds: dict[str, list[dict]]) -> list[str]:
+    """Every provider that actually receives seeds under current routing."""
+    return sorted({provider_for_seed(s) for recs in seeds.values() for s in recs})
 
 
 def spawn(teacher: str, tier: str, prefix: str, shard: Path, budget: float
@@ -343,12 +371,12 @@ def real_run(args) -> int:
     judge_client = None if args.no_judge else v5_client.V5OpenRouterClient(key)
 
     t0 = time.time()
-    seeds = load_all_seeds()
+    seeds = load_all_seeds(getattr(args, 'category_list', None))
     total_seeds = sum(len(v) for v in seeds.values())
     shards = make_shards(seeds, args)
     prefixes = [(t, p) for t, p, _ in shards]
 
-    providers = sorted(set(CATEGORY_PROVIDER.values()))
+    providers = routed_providers(seeds)
     worker_summary = ", ".join(f"{workers_for_provider(p, args)} {p}" for p in providers)
     harness.notify("v5 dataset", f"START: {total_seeds} seeds, {worker_summary} "
                    "workers", tags="rocket")
@@ -424,7 +452,7 @@ def real_run(args) -> int:
         seed = seeds_by_id.get(g["task_id"])
         if not seed:
             continue
-        prov = other_primary(CATEGORY_PROVIDER[seed["category"]])
+        prov = other_primary(provider_for_seed(seed))
         by_other_provider[prov].append(seed)
 
     cross_prefixes = []
@@ -535,7 +563,7 @@ def write_report(final: dict, seeds: dict, total_seeds: int, elapsed_s: float,
                  f"${OPUS_CAP_USD}, warned at ${OPUS_WARN_USD})\n")
 
     lines.append("## Concurrency + wall-clock\n")
-    providers = sorted(set(CATEGORY_PROVIDER.values()))
+    providers = routed_providers(seeds)
     plan = ", ".join(f"{p} x{workers_for_provider(p, args)}" for p in providers)
     lines.append(f"- workers: {plan} (simultaneous)")
     lines.append(f"- elapsed: {elapsed_s / 60:.1f} min\n")
@@ -562,28 +590,74 @@ def write_report(final: dict, seeds: dict, total_seeds: int, elapsed_s: float,
     print(f"[report] wrote {HERE / 'DATASET_V5_REPORT.md'}")
 
 
+def parse_provider_map(raw: dict) -> tuple[dict, dict]:
+    """Accept BOTH shapes and normalize:
+
+      flat   {"screen_grounded": "glm"}
+      nested {"screen_grounded": {"_category": "glm", "action": "kimi"}}
+
+    Returns (category_overrides, behavior_overrides) where behavior_overrides
+    is {(category, behavior): provider}. Nested is what run_bakeoff.py now
+    emits (a model can ace one behavior and flub another in the same
+    category); flat stays supported so older maps keep working.
+    """
+    cat_over: dict[str, str] = {}
+    beh_over: dict[tuple[str, str], str] = {}
+    for cat, val in raw.items():
+        if isinstance(val, str):
+            cat_over[cat] = val
+        elif isinstance(val, dict):
+            if "_category" in val:
+                cat_over[cat] = val["_category"]
+            for beh, prov in val.items():
+                if beh != "_category":
+                    beh_over[(cat, beh)] = prov
+        else:
+            raise SystemExit(f"--provider-map: {cat!r} must map to a provider "
+                             f"string or an object, got {type(val).__name__}")
+    return cat_over, beh_over
+
+
 def apply_provider_map(path: str) -> None:
-    """Override CATEGORY_PROVIDER at runtime from a bake-off winners file
-    (training/teacher/bakeoff_provider_map.json: {category: provider key}).
-    Merges over the in-code default rather than replacing it wholesale — a
-    category the map doesn't mention keeps its default provider — and the
-    in-code CATEGORY_PROVIDER dict literal itself is never edited; this is
-    strictly a runtime override the operator opts into per invocation."""
-    global CATEGORY_PROVIDER
+    """Override provider routing at runtime from a bake-off winners file.
+    Merges over the in-code defaults rather than replacing them — a category
+    the map doesn't mention keeps its default provider — and the in-code
+    CATEGORY_PROVIDER literal is never edited; this is strictly a runtime
+    override the operator opts into per invocation."""
+    global CATEGORY_PROVIDER, BEHAVIOR_PROVIDER
     p = Path(path)
     if not p.is_file():
         raise SystemExit(f"--provider-map {path}: file not found")
-    overrides = json.loads(p.read_text(encoding="utf-8"))
-    unknown_cats = set(overrides) - set(CATEGORY_PROVIDER)
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    cat_over, beh_over = parse_provider_map(raw)
+
+    unknown_cats = (set(cat_over) | {c for c, _b in beh_over}) - set(CATEGORY_PROVIDER)
     if unknown_cats:
         raise SystemExit(f"--provider-map {path}: unknown categories {unknown_cats}")
-    unknown_providers = set(overrides.values()) - set(config.MODELS)
+    unknown_providers = (set(cat_over.values()) | set(beh_over.values())) \
+        - set(config.MODELS)
     if unknown_providers:
         raise SystemExit(f"--provider-map {path}: unknown provider(s) "
                          f"{unknown_providers} (not in config.MODELS)")
-    CATEGORY_PROVIDER = {**CATEGORY_PROVIDER, **overrides}
-    print(f"[provider-map] applied {path}: {overrides}")
-    print(f"[provider-map] effective CATEGORY_PROVIDER: {CATEGORY_PROVIDER}")
+    unknown_beh = {b for _c, b in beh_over} - {"action", "clarify", "honest_failure"}
+    if unknown_beh:
+        raise SystemExit(f"--provider-map {path}: unknown behavior(s) {unknown_beh}")
+
+    CATEGORY_PROVIDER = {**CATEGORY_PROVIDER, **cat_over}
+    BEHAVIOR_PROVIDER = {**BEHAVIOR_PROVIDER, **beh_over}
+    print(f"[provider-map] applied {path}")
+    print(f"[provider-map] category routing : {CATEGORY_PROVIDER}")
+    if BEHAVIOR_PROVIDER:
+        pretty = {f"{c}/{b}": v for (c, b), v in sorted(BEHAVIOR_PROVIDER.items())}
+        print(f"[provider-map] behavior routing : {pretty}")
+
+
+def provider_for_seed(seed: dict) -> str:
+    """Route ONE seed: behavior-specific winner if the map named one for this
+    (category, behavior), else the category-level provider."""
+    cat = seed.get("category")
+    beh = seed.get("behavior")
+    return BEHAVIOR_PROVIDER.get((cat, beh)) or CATEGORY_PROVIDER[cat]
 
 
 def main() -> int:
@@ -607,8 +681,14 @@ def main() -> int:
                     help="jump straight to grading + fallback tiers + banking")
     ap.add_argument("--no-judge", action="store_true",
                     help="mechanical-only grading (no LLM verifier calls)")
+    ap.add_argument("--categories", default=None,
+                    help="comma-separated subset of categories to run "
+                    "(default: all six)")
     args = ap.parse_args()
 
+    args.category_list = parse_categories(args.categories)
+    if args.category_list:
+        print(f"[categories] restricted to: {', '.join(args.category_list)}")
     if args.provider_map:
         apply_provider_map(args.provider_map)
 

@@ -59,9 +59,40 @@ def clear_stale_pause() -> None:
         config.PAUSE_SENTINEL.unlink()
 
 
-CANDIDATES_DEFAULT = ["minimax", "deepseek", "glm", "kimi", "qwen"]
+# qwen dropped from the defaults after the 2026-07-25 bake-off: it was
+# DOMINATED in every category — never the winner, and on the categories it
+# came closest it was also among the most expensive per pass (drive_path
+# $0.0442/pass vs glm $0.0268, recovery_replan $0.0150 vs deepseek $0.0037)
+# and the slowest (20.7s median on drive_path). Re-add with
+# `--candidates ...,qwen` if you want to re-test it.
+CANDIDATES_DEFAULT = ["minimax", "deepseek", "glm", "kimi"]
+ALL_CANDIDATES = ["minimax", "deepseek", "glm", "kimi", "qwen"]
 CATEGORIES = ["multi_step_plans", "screen_grounded", "drive_path",
              "recovery_replan", "app_resolution", "multi_step_honesty"]
+
+
+def parse_categories(raw: str | None) -> list[str]:
+    if not raw:
+        return list(CATEGORIES)
+    cats = [c.strip() for c in raw.split(",") if c.strip()]
+    unknown = set(cats) - set(CATEGORIES)
+    if unknown:
+        raise SystemExit(f"--categories: unknown {sorted(unknown)}; "
+                         f"valid: {CATEGORIES}")
+    return cats
+
+
+def parse_candidates(raw: str | None) -> list[str]:
+    if not raw:
+        return list(CANDIDATES_DEFAULT)
+    cands = [c.strip() for c in raw.split(",") if c.strip()]
+    unknown = set(cands) - set(config.MODELS)
+    if unknown:
+        raise SystemExit(f"--candidates: unknown {sorted(unknown)}; "
+                         f"valid: {sorted(config.MODELS)}")
+    return cands
+
+
 CHECKPOINT_EVERY = 50
 OPUS_CAP_USD = 10.0
 
@@ -72,24 +103,26 @@ def read_jsonl(p: Path) -> list[dict]:
     return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
-def load_all_seeds() -> dict[str, list[dict]]:
-    return {cat: read_jsonl(SEED_DIR / f"{cat}.jsonl") for cat in CATEGORIES}
+def load_all_seeds(cats: list[str] | None = None) -> dict[str, list[dict]]:
+    return {cat: read_jsonl(SEED_DIR / f"{cat}.jsonl") for cat in (cats or CATEGORIES)}
 
 
 # ============================================================== dry-run =====
 def dry_run(args) -> int:
-    candidates = CANDIDATES_DEFAULT + (["opus"] if args.include_opus else [])
+    candidates = parse_candidates(args.candidates) + (["opus"] if args.include_opus else [])
     print("[dry-run] validating config, no API calls will be made\n")
     key = harness.openrouter_key()
     print(f"  OPENROUTER_API_KEY: {'present' if key else 'MISSING - set it in Jarvis/.env'}")
 
-    seeds = load_all_seeds()
+    seeds = load_all_seeds(args.category_list)
     total_per_candidate = sum(len(v) for v in seeds.values())
-    if total_per_candidate != len(CATEGORIES) * 20:
-        print(f"  WARNING: expected {len(CATEGORIES) * 20} bakeoff seeds, "
+    n_cats = len(args.category_list)
+    if total_per_candidate != n_cats * 20:
+        print(f"  WARNING: expected {n_cats * 20} bakeoff seeds, "
               f"found {total_per_candidate} — run draw_bakeoff_seeds.py first")
-    print(f"\n  seeds per candidate: {total_per_candidate} "
-          f"({len(CATEGORIES)} categories x 20)")
+    print(f"\n  categories: {', '.join(args.category_list)}")
+    print(f"  seeds per candidate: {total_per_candidate} "
+          f"({n_cats} categories x 20)")
     print(f"  candidates: {candidates}")
     for c in candidates:
         print(f"    {c:10s} -> {config.MODELS[c]}")
@@ -112,16 +145,16 @@ def dry_run(args) -> int:
 # ============================================================ mock-teacher ==
 def mock_run(args) -> int:
     clear_stale_pause()
-    candidates = CANDIDATES_DEFAULT + (["opus"] if args.include_opus else [])
+    candidates = parse_candidates(args.candidates) + (["opus"] if args.include_opus else [])
     limit = args.mock_limit
     print(f"[mock] running {limit} seeds/category/candidate through the FULL "
           f"pipeline, zero real API calls ({len(candidates)} candidates)\n")
-    seeds = load_all_seeds()
+    seeds = load_all_seeds(args.category_list)
     SHARD_DIR.mkdir(exist_ok=True)
     prefixes = []
     for cand in candidates:
         combined: list[dict] = []
-        for cat in CATEGORIES:
+        for cat in args.category_list:
             combined.extend(seeds[cat][:limit])
         shard = SHARD_DIR / f"mock_{cand}.jsonl"
         with open(shard, "w", encoding="utf-8") as f:
@@ -137,7 +170,7 @@ def mock_run(args) -> int:
             print(f"[mock] FAILED generating candidate {cand} (exit {r.returncode})")
             return 1
         print(f"[mock] {cand}: {len(combined)} traces generated "
-              f"({limit}/category x {len(CATEGORIES)} categories)")
+              f"({limit}/category x {len(args.category_list)} categories)")
 
     graded_path = HERE / "graded_bakeoff_mock.jsonl"
     graded = grade_all(prefixes, client=None)
@@ -149,7 +182,8 @@ def mock_run(args) -> int:
           f"{npass} PASS / {len(graded) - npass} FAIL -> {graded_path.name}")
 
     scored = score(graded, prefixes)
-    write_report(scored, candidates, total_seeds=len(candidates) * limit * len(CATEGORIES),
+    write_report(scored, candidates,
+                total_seeds=len(candidates) * limit * len(args.category_list),
                 elapsed_s=0.0, args=args, mock=True)
     print("\n[mock] SMOKE TEST GREEN - full bake-off pipeline (gen -> grade -> "
           "score -> report) ran end-to-end with zero real API calls.")
@@ -226,19 +260,52 @@ def score(graded: dict, prefixes: list[tuple[str, str]]) -> dict:
     return cells
 
 
+def _best(rows: list[tuple[str, float, float | None]]) -> str | None:
+    """rows: [(candidate, pass_rate, cost_per_pass)] -> highest rate, tie-break
+    lowest $/pass."""
+    if not rows:
+        return None
+    return sorted(rows, key=lambda r: (-r[1], r[2] if r[2] is not None
+                                       else float("inf")))[0][0]
+
+
 def winners(cells: dict) -> dict[str, str]:
     """category -> winning candidate: highest pass_rate, tie-break lowest $/pass."""
-    by_cat: dict[str, list[tuple[str, dict]]] = defaultdict(list)
+    by_cat: dict[str, list] = defaultdict(list)
     for (cand, cat), c in cells.items():
-        by_cat[cat].append((cand, c))
-    out = {}
-    for cat, rows in by_cat.items():
-        def sort_key(row):
-            cand, c = row
-            cost = c["cost_per_pass"] if c["cost_per_pass"] is not None else float("inf")
-            return (-c["pass_rate"], cost)
-        rows.sort(key=sort_key)
-        out[cat] = rows[0][0]
+        by_cat[cat].append((cand, c["pass_rate"], c["cost_per_pass"]))
+    return {cat: _best(rows) for cat, rows in by_cat.items()}
+
+
+def winners_nested(cells: dict) -> dict[str, dict]:
+    """category -> {"_category": overall winner, behavior: winner, ...}.
+
+    The bake-off matrix already shows a model can ace one behavior and flub
+    another inside the SAME category (e.g. minimax: screen_grounded clarify
+    100% / action 0%), so routing per behavior is strictly more informative
+    than one winner per category. The "_category" key is kept as the fallback
+    for any (category, behavior) cell with no data.
+
+    A behavior winner is only emitted when that cell actually had attempts;
+    behaviors are never invented, so a sparse matrix degrades to the
+    category-level fallback rather than guessing.
+    """
+    by_cat_beh: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+    for (cand, cat), c in cells.items():
+        for beh, b in (c.get("behaviors") or {}).items():
+            if b.get("n"):
+                cost = (c["cost"] / b["pass"]) if b.get("pass") else None
+                by_cat_beh[cat][beh].append((cand, b["pass_rate"], cost))
+
+    flat = winners(cells)
+    out: dict[str, dict] = {}
+    for cat, overall in flat.items():
+        entry = {"_category": overall}
+        for beh, rows in by_cat_beh.get(cat, {}).items():
+            w = _best(rows)
+            if w:
+                entry[beh] = w
+        out[cat] = entry
     return out
 
 
@@ -276,10 +343,10 @@ def real_run(args) -> int:
         print("no OPENROUTER_API_KEY - cannot run (set it in Jarvis/.env)")
         return 2
     judge_client = None if args.no_judge else v5_client.V5OpenRouterClient(key)
-    candidates = CANDIDATES_DEFAULT + (["opus"] if args.include_opus else [])
+    candidates = parse_candidates(args.candidates) + (["opus"] if args.include_opus else [])
 
-    seeds = load_all_seeds()
-    all_pooled = [s for cat in CATEGORIES for s in seeds[cat]]
+    seeds = load_all_seeds(args.category_list)
+    all_pooled = [s for cat in args.category_list for s in seeds[cat]]
     total_seeds = len(all_pooled) * len(candidates)
     t0 = time.time()
 
@@ -355,7 +422,21 @@ def real_run(args) -> int:
 
     scored = score(graded, prefixes)
     write_report(scored, candidates, total_seeds, time.time() - t0, args, mock=False)
-    win = winners(scored)
+    # Nested {category: {_category: X, action: Y, clarify: Z, ...}}. When only
+    # a subset of categories was re-baked (--categories), MERGE over whatever
+    # map already exists so the healthy categories' winners survive.
+    win = winners_nested(scored)
+    if PROVIDER_MAP_PATH.exists():
+        try:
+            prev = json.loads(PROVIDER_MAP_PATH.read_text(encoding="utf-8"))
+            kept = sorted(set(prev) - set(win))
+            win = {**prev, **win}
+            if kept:
+                print(f"[bakeoff] merged into existing {PROVIDER_MAP_PATH.name}; "
+                      f"kept previous winners for: {', '.join(kept)}")
+        except Exception as e:  # noqa: BLE001
+            print(f"[bakeoff] could not read previous provider map ({e}); "
+                  "writing fresh")
     PROVIDER_MAP_PATH.write_text(json.dumps(win, indent=2), encoding="utf-8")
 
     spend = sum(g["cost_usd"] for g in graded.values())
@@ -375,7 +456,7 @@ def write_report(cells: dict, candidates: list[str], total_seeds: int,
             f"Candidates: {', '.join(candidates)}\n"]
 
     lines.append("## Verdict\n")
-    for cat in CATEGORIES:
+    for cat in getattr(args, "category_list", None) or CATEGORIES:
         w = win.get(cat, "?")
         c = cells.get((w, cat), {})
         lines.append(f"- **{cat}**: {w} (pass rate {100 * c.get('pass_rate', 0):.0f}%, "
@@ -387,7 +468,7 @@ def write_report(cells: dict, candidates: list[str], total_seeds: int,
                  "action rate | clarify rate | honest_failure rate |")
     lines.append("|---|---|---|---|---|---|---|---|---|---|")
     for cand in candidates:
-        for cat in CATEGORIES:
+        for cat in getattr(args, "category_list", None) or CATEGORIES:
             c = cells.get((cand, cat))
             if not c:
                 continue
@@ -426,7 +507,17 @@ def main() -> int:
                     help="also run Opus as a rescue-tier reference point "
                     "(separately capped at $10, default OFF)")
     ap.add_argument("--no-judge", action="store_true")
+    ap.add_argument("--categories", default=None,
+                    help="comma-separated subset to re-bake, e.g. "
+                    "screen_grounded,drive_path,recovery_replan "
+                    "(default: all six)")
+    ap.add_argument("--candidates", default=None,
+                    help=f"comma-separated candidate override (default: "
+                    f"{','.join(CANDIDATES_DEFAULT)}; qwen dropped as dominated)")
     args = ap.parse_args()
+    args.category_list = parse_categories(args.categories)
+    if args.categories:
+        print(f"[categories] restricted to: {', '.join(args.category_list)}")
 
     if args.dry_run:
         return dry_run(args)
