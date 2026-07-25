@@ -1,5 +1,6 @@
 sandbox/
 progress/
+shards_v5/
 logs_*.txt
 __pycache__/
 *.pyc

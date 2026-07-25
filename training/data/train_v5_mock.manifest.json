@@ -1,0 +1,53 @@
+{
+  "dataset": "train_v5_mock.jsonl",
+  "version": "v5",
+  "n_total": 36,
+  "n_v4_folded": 0,
+  "n_v5_new": 36,
+  "category_domain_behavior_teacher_matrix": {
+    "app_resolution/A/action/mock/minimax": 2,
+    "app_resolution/A/clarify/mock/minimax": 2,
+    "app_resolution/A/honest_failure/mock/minimax": 2,
+    "drive_path/B/action/mock/minimax": 2,
+    "drive_path/B/clarify/mock/minimax": 2,
+    "drive_path/B/honest_failure/mock/minimax": 2,
+    "multi_step_honesty/A/clarify/mock/deepseek": 1,
+    "multi_step_honesty/A/honest_failure/mock/deepseek": 2,
+    "multi_step_honesty/B/action/mock/deepseek": 2,
+    "multi_step_honesty/C/clarify/mock/deepseek": 1,
+    "multi_step_plans/A/action/mock/deepseek": 2,
+    "multi_step_plans/B/clarify/mock/deepseek": 1,
+    "multi_step_plans/B/honest_failure/mock/deepseek": 2,
+    "multi_step_plans/C/clarify/mock/deepseek": 1,
+    "recovery_replan/A/action/mock/minimax": 1,
+    "recovery_replan/A/clarify/mock/minimax": 1,
+    "recovery_replan/B/clarify/mock/minimax": 1,
+    "recovery_replan/B/honest_failure/mock/minimax": 2,
+    "recovery_replan/C/action/mock/minimax": 1,
+    "screen_grounded/A/honest_failure/mock/deepseek": 2,
+    "screen_grounded/B/action/mock/deepseek": 1,
+    "screen_grounded/B/clarify/mock/deepseek": 2,
+    "screen_grounded/C/action/mock/deepseek": 1
+  },
+  "teachers": {
+    "mock/deepseek": 18,
+    "mock/minimax": 18
+  },
+  "sources": {
+    "v5_pass:primary": 36
+  },
+  "holdout_exclusion": {
+    "task_id": 0,
+    "exact_prompt": 0,
+    "near_dup": 0
+  },
+  "cross_run_dedupe_dropped": 0,
+  "sha256": {
+    "train_v5_mock.jsonl": "c4841423a53d08d4a1b17e5bc8053ded193899827c78ceccdfa947156c2fbbec",
+    "train_v5_mock_new_only.jsonl": "c4841423a53d08d4a1b17e5bc8053ded193899827c78ceccdfa947156c2fbbec",
+    "train_v5_mock_domainA.jsonl": "fde5b41e50acbff0edca0f2a0e4789a2b59ff5c0c48e951bf1b28c1ecaf28ae2",
+    "train_v5_mock_domainB.jsonl": "5d60b77a0f795e68758eb5c16f08636efda5b8db02ecb69a9c37c34720c67edb",
+    "train_v5_mock_domainC.jsonl": "96ff302d20bb26687a81a1c2beaf043ac343b7bb16ece9b0d936e197c701c8c3"
+  },
+  "render": "qwen3 no_think multi-turn, assistant-mask markers, utf8-scrub (format_real.render, reused unchanged from v4)"
+}

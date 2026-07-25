@@ -15,6 +15,11 @@ merged/
 queue_state.json
 *.lock
 
+# v5 generation run state (rewritten continuously during a real run; resumability
+# comes from the per-shard progress files + trace files, not this)
+teacher/generate_v5_checkpoint.json
+teacher/generate_v5_summary.json
+
 # Unsloth JIT-compiled trainer cache (regenerated on demand)
 unsloth_compiled_cache/
 
