@@ -241,9 +241,14 @@ to the worktree (§3). Note it skips the quality gate.
 ```
 del "C:\Users\NEILG\Desktop\Jarvis\training\PAUSE"
 del "C:\Users\NEILG\Desktop\Jarvis\jarvis-v5-data\training\chain_v5_train.PAUSE"
-cd C:\Users\NEILG\Desktop\Jarvis\jarvis-v5-data\training\scripts
-run_queue_v5_launcher.cmd
+C:\Users\NEILG\Desktop\Jarvis\training\scripts\run_queue_v5_launcher.cmd
 ```
+
+> **Corrected 2026-07-27.** This previously pointed at the worktree copy
+> (`jarvis-v5-data\training\scripts\`). The launcher now also exists in the MAIN
+> repo, which is where the venv, `run_train_queue.py` and the Task Scheduler
+> action live — that copy is authoritative for launching. See
+> `V5_RESUME_WIRING_REPORT.md`.
 
 **The `training\PAUSE` sentinel must be deleted either way** — `train_daemon`
 checks it every step and will pause immediately if it is still there.
