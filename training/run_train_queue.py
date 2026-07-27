@@ -132,16 +132,81 @@ def evict_ollama() -> str:
         return f"(ollama evict skipped: {e})"
 
 
-def preflight(job_name: str, cfg: dict) -> tuple[bool, str]:
+def disk_guard_alive() -> list[int]:
+    """PIDs of any running disk_guard.py. Reuses disk_guard's own process
+    lookup so there is one source of truth for 'is the floor guard up'."""
+    try:
+        import disk_guard
+        return disk_guard.find_pids("disk_guard.py")
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def arm_disk_guard(floor_gb: float) -> str:
+    """Start disk_guard.py detached if it is not already up. Idempotent and
+    never fatal — a missing guard degrades to 'unguarded', it does not block
+    training. Mirrors resume_training.py's arming so both paths behave alike.
+
+    Nothing in the v5 launch path armed the guard before this: only the v4
+    RESUME-TRAINING.bat did, so a 34 h unattended 30B could run with no floor.
+    """
+    alive = disk_guard_alive()
+    if alive:
+        return f"disk_guard already armed (pid {alive[0]}, floor {floor_gb}GB)"
+    script = HERE / "disk_guard.py"
+    if not script.is_file():
+        return f"disk_guard NOT armed: {script} missing"
+    try:
+        flags = 0
+        if os.name == "nt":
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED
+        subprocess.Popen(
+            [sys.executable, str(script), "--floor-gb", str(floor_gb)],
+            cwd=str(HERE), creationflags=flags, close_fds=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"disk_guard armed detached (floor {floor_gb}GB)"
+    except Exception as e:  # noqa: BLE001
+        return f"disk_guard NOT armed ({e})"
+
+
+def preflight(job_name: str, cfg: dict, job: dict | None = None,
+              *, arm_guard: bool = True) -> tuple[bool, str]:
+    """Hard-stop gate run immediately before each job.
+
+    `job` is the queue entry, so one job can raise its own disk floor above the
+    queue-wide one via `min_disk_free_gb`. The floor is only ever RAISED, never
+    lowered — a per-job value below the queue floor is ignored, so a typo in one
+    entry cannot weaken the gate.
+    """
     pf = cfg.get("preflight", {})
     name_contains = pf.get("gpu_name_contains", "5090")
     min_disk = float(pf.get("min_disk_free_gb", 60))
 
+    floor_src = "queue"
+    if job and job.get("min_disk_free_gb") is not None:
+        job_min = float(job["min_disk_free_gb"])
+        if job_min > min_disk:
+            min_disk, floor_src = job_min, f"job:{job.get('name', job_name)}"
+
     ok_gpu, gpus = gpu_present(name_contains)
     free = _disk_free_gb(HERE)
     ev = evict_ollama()
+
+    guard = ""
+    if pf.get("arm_disk_guard"):
+        guard_floor = float(pf.get("disk_guard_floor_gb", 20))
+        if arm_guard:
+            guard = "; " + arm_disk_guard(guard_floor)
+        else:
+            alive = disk_guard_alive()
+            guard = ("; disk_guard "
+                     + (f"UP (pid {alive[0]})" if alive
+                        else "DOWN — would be armed at run time")
+                     + f", floor {guard_floor}GB")
+
     detail = (f"gpu[{name_contains}]={'OK' if ok_gpu else 'MISSING'} ({gpus}); "
-              f"disk_free={free:.1f}GB (min {min_disk}); {ev}")
+              f"disk_free={free:.1f}GB (min {min_disk} from {floor_src}); {ev}"
+              f"{guard}")
 
     if not ok_gpu:
         return False, f"HARD: GPU '{name_contains}' not present — {detail}"
@@ -304,7 +369,9 @@ def main() -> int:
         lock.write_text(f"{os.getpid()} @ {_now()}", encoding="utf-8")
 
     state = load_state(state_path, jobs)
-    save_state(state_path, state)
+    if not args.dry_run:
+        # A dry run must leave no trace: don't create/rewrite the state file.
+        save_state(state_path, state)
 
     log(f"queue: {[j['name'] for j in jobs]}  cooldown={cooldown}min "
         f"retries/job={retries}  bank={bank_root}")
@@ -323,12 +390,18 @@ def main() -> int:
 
     if args.dry_run:
         log("DRY RUN — validating preflight + plan only")
-        ok, detail = preflight("(dry)", cfg)
+        # arm_guard=False: a dry run must not start a background process.
+        ok, detail = preflight("(dry)", cfg, arm_guard=False)
         log(f"preflight: {'OK' if ok else 'FAIL'} — {detail}")
-        for j in jobs:
+        queue_floor = float(cfg.get("preflight", {}).get("min_disk_free_gb", 60))
+        free_now = _disk_free_gb(HERE)
+        for n, j in enumerate(jobs, 1):
             st = state["jobs"].get(j["name"], {}).get("status")
-            log(f"  job {j['name']}: status={st} eta={etas[j['name']]}min "
-                f"cfg={j['config']} data={j['dataset']}")
+            floor = max(queue_floor, float(j.get("min_disk_free_gb") or 0))
+            flag = "" if free_now >= floor else "  << WOULD HARD-STOP"
+            log(f"  {n}. job {j['name']}: status={st} eta={etas[j['name']]}min "
+                f"cfg={j['config']} data={j['dataset']} "
+                f"disk_floor={floor:g}GB{flag}")
         # resume-detection demonstration
         inprog = [n for n, v in state["jobs"].items()
                   if v.get("status") == "running"]
@@ -349,8 +422,8 @@ def main() -> int:
                 log(f"job {name} already {jstate['status']}, skipping")
                 continue
 
-            # preflight (hard-stop on GPU/disk)
-            ok, detail = preflight(name, cfg)
+            # preflight (hard-stop on GPU/disk; `job` may raise the disk floor)
+            ok, detail = preflight(name, cfg, job)
             log(f"[{name}] preflight: {detail}")
             if not ok:
                 notify.send("Jarvis train queue",
