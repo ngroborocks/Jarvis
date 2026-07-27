@@ -259,6 +259,28 @@ def test_measured_rate_absent_when_no_run(root: Path) -> None:
           qr.measured_sec_per_step(root / "runs_queue" / "nope") is None)
 
 
+def test_step_formula_matches_the_live_trainer(root: Path) -> None:
+    """The live 30B reports max_steps=3294 for 13,171 examples at 2 epochs and
+    bs*ga=8. The old ceil(n*epochs/(bs*ga)) gives 3293 — the Trainer ceilings
+    PER EPOCH and then multiplies."""
+    import run_train_queue as rtq
+
+    data = root / "d.jsonl"
+    data.write_text("{}\n" * 13171, encoding="utf-8")
+    cfg = root / "c.yaml"
+    cfg.write_text("train:\n  num_train_epochs: 2\n"
+                   "  per_device_train_batch_size: 1\n"
+                   "  gradient_accumulation_steps: 8\n", encoding="utf-8")
+
+    got = rtq.estimate_steps(cfg, data)
+    check("eta: step count matches the live trainer's max_steps (3294, not 3293)",
+          got == 3294, f"got {got}")
+
+    old = __import__("math").ceil(13171 * 2 / 8)
+    check("eta: the old formula really did under-count by one",
+          old == 3293, f"old formula gave {old}")
+
+
 # --- runner -------------------------------------------------------------------
 
 TESTS = [
@@ -273,6 +295,7 @@ TESTS = [
     test_no_checkpoints_is_a_legitimate_fresh_start,
     test_measured_rate_beats_static_estimate,
     test_measured_rate_absent_when_no_run,
+    test_step_formula_matches_the_live_trainer,
 ]
 
 

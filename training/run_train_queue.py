@@ -218,7 +218,12 @@ def preflight(job_name: str, cfg: dict, job: dict | None = None,
 # --- ETA ---------------------------------------------------------------------
 
 def estimate_steps(job_cfg_path: Path, dataset_path: Path) -> int:
-    """steps ≈ ceil(n_examples * epochs / (batch * grad_accum))."""
+    """steps = ceil(n_examples / (batch * grad_accum)) * epochs.
+
+    The per-epoch ceiling matters: the Trainer floors the dataloader per epoch and
+    multiplies, so ceil(n*epochs/(bs*ga)) is off by one on the v5 30B — it gives
+    3293 where the live run reports max_steps=3294.
+    """
     with open(job_cfg_path, encoding="utf-8") as f:
         jc = yaml.safe_load(f)
     t = jc.get("train", {})
@@ -231,12 +236,49 @@ def estimate_steps(job_cfg_path: Path, dataset_path: Path) -> int:
             n += 1
     if bs * ga == 0:
         return 0
-    return math.ceil(n * epochs / (bs * ga))
+    return int(math.ceil(n / (bs * ga)) * epochs)
+
+
+def job_eta(job: dict, job_cfg_path: Path,
+            dataset_path: Path) -> tuple[float, float, str]:
+    """(total_min, remaining_min, note) for one job.
+
+    Prefers a MEASURED seconds/step from a completed or paused run of this job
+    over the queue's static est_min_per_step. On the v5 30B that is the whole
+    story: est_min_per_step 0.62 (37.2 s/step, measured on v4) against an actual
+    71.8 s/step, i.e. ~34 h advertised versus ~66 h real. It also subtracts the
+    steps already banked in a checkpoint, so a resumed job reports what is left
+    rather than starting the clock over.
+    """
+    total_steps = estimate_steps(job_cfg_path, dataset_path)
+    static_rate = float(job.get("est_min_per_step", 1.0)) * 60.0   # -> s/step
+    rate, src = static_rate, "static est_min_per_step"
+
+    done = 0
+    try:
+        import queue_registry as qr
+        jc = yaml.safe_load(job_cfg_path.read_text(encoding="utf-8")) or {}
+        rd = jc.get("runs_dir")
+        if rd:
+            runs_dir = _resolve(rd)
+            m = qr.measured_sec_per_step(runs_dir)
+            if m:
+                rate, src = m[0], f"measured {m[0]:.1f}s/step ({m[1]})"
+            cks = qr.all_checkpoints(runs_dir)
+            if cks:
+                done = min(cks[-1][0], total_steps)
+    except Exception:  # noqa: BLE001
+        pass
+
+    total_min = round(total_steps * rate / 60.0, 1)
+    remaining_min = round(max(0, total_steps - done) * rate / 60.0, 1)
+    note = src + (f"; {done}/{total_steps} steps already banked" if done else "")
+    return total_min, remaining_min, note
 
 
 def eta_min(job: dict, job_cfg_path: Path, dataset_path: Path) -> float:
-    steps = estimate_steps(job_cfg_path, dataset_path)
-    return round(steps * float(job.get("est_min_per_step", 1.0)), 1)
+    """Remaining minutes — what the operator is actually waiting for."""
+    return job_eta(job, job_cfg_path, dataset_path)[1]
 
 
 # --- state -------------------------------------------------------------------
@@ -402,6 +444,13 @@ def main() -> int:
             log(f"  {n}. job {j['name']}: status={st} eta={etas[j['name']]}min "
                 f"cfg={j['config']} data={j['dataset']} "
                 f"disk_floor={floor:g}GB{flag}")
+            try:
+                tot, rem, note = job_eta(j, _resolve(j["config"]),
+                                         _resolve(j["dataset"]))
+                log(f"       ETA basis: {note}; total {tot/60:.1f}h, "
+                    f"remaining {rem/60:.1f}h")
+            except Exception as e:  # noqa: BLE001
+                log(f"       ETA basis unavailable: {e}")
         # resume-detection demonstration
         inprog = [n for n, v in state["jobs"].items()
                   if v.get("status") == "running"]

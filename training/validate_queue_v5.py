@@ -38,6 +38,9 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent          # <main repo>\training
+sys.path.insert(0, str(HERE))
+
+import queue_registry as qr  # noqa: E402  (measured rates + checkpoint scan)
 DEFAULT_WORKTREE = Path(r"C:\Users\NEILG\Desktop\Jarvis\jarvis-v5-data\training")
 STAGED_CONFIGS = ["queue_v5.yaml", "queue_8b_domainA_v5.yaml",
                   "queue_8b_domainB_v5.yaml", "queue_8b_domainC_v5.yaml",
@@ -254,14 +257,37 @@ def main() -> int:
     for i, j in enumerate(jobs, 1):
         jcfg_path, data_path = _resolve(j["config"]), _resolve(j["dataset"])
         floor = max(queue_floor, float(j.get("min_disk_free_gb") or 0))
+        rate_note = done_note = ""
         try:
             jc = yaml.safe_load(jcfg_path.read_text(encoding="utf-8"))
             t = jc.get("train", {})
             n = count_lines(data_path)
-            steps = math.ceil(n * float(t.get("num_train_epochs", 1))
-                              / (int(t.get("per_device_train_batch_size", 1))
-                                 * int(t.get("gradient_accumulation_steps", 1))))
-            eta = steps * float(j.get("est_min_per_step", 1.0))
+            # Per-epoch ceiling, matching the Trainer: ceil(n/(bs*ga)) * epochs.
+            # The old ceil(n*epochs/(bs*ga)) under-counts by one on the 30B.
+            steps = int(math.ceil(n / (int(t.get("per_device_train_batch_size", 1))
+                                       * int(t.get("gradient_accumulation_steps", 1))))
+                        * float(t.get("num_train_epochs", 1)))
+
+            # A MEASURED rate from a real run of this job beats the static
+            # estimate. The v5 30B advertised 0.62 min/step (37.2s, measured on
+            # v4) and actually runs at ~71.8s/step -- ~34h vs ~66h.
+            rate_s = float(j.get("est_min_per_step", 1.0)) * 60.0
+            rate_note = "static estimate"
+            done = 0
+            rd = jc.get("runs_dir")
+            if rd:
+                runs_dir = _resolve(rd)
+                m = qr.measured_sec_per_step(runs_dir)
+                if m:
+                    rate_s = m[0]
+                    rate_note = f"MEASURED {m[0]:.1f}s/step from {m[1]}"
+                cks = qr.all_checkpoints(runs_dir)
+                if cks:
+                    done = min(cks[-1][0], steps)
+                    done_note = (f"{done:,}/{steps:,} steps already banked "
+                                 f"(checkpoint-{cks[-1][0]})")
+
+            eta = max(0, steps - done) * rate_s / 60.0
             total_min += eta
             base, nex, steps_s = jc.get("model", "?"), f"{n:,}", f"{steps:,}"
             eta_s = fmt_dur(eta)
@@ -273,7 +299,10 @@ def main() -> int:
         print(f"       base      : {base}")
         print(f"       config    : {jcfg_path}")
         print(f"       data      : {data_path}  ({nex} examples)")
-        print(f"       steps/ETA : {steps_s} steps  ~{eta_s}")
+        print(f"       steps/ETA : {steps_s} steps  ~{eta_s} remaining"
+              + (f"  [{rate_note}]" if rate_note else ""))
+        if done_note:
+            print(f"       progress  : {done_note}")
         print(f"       disk floor: {floor:g}GB{short}"
               + ("" if free >= floor else
                  f"   ** ONLY {free:.1f}GB FREE — THIS JOB WOULD HARD-STOP **"))
