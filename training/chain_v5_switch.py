@@ -60,6 +60,39 @@ def _proc_running(needle: str) -> bool:
         return False
 
 
+def _registry():
+    """queue_registry lives in the MAIN repo (next to the state files and the
+    queue runner). Imported lazily so this module still works without it."""
+    try:
+        sys.path.insert(0, str(MAIN_TRAINING))
+        import queue_registry
+        return queue_registry
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def resume_plan() -> dict:
+    """Which queue/job/checkpoint a resume would actually target.
+
+    The bug this exists to prevent: chain_v5_switch used to hand off to
+    resume_training.py blind, and that script hardcoded v4 -- so RESUME-V5-CHAIN
+    cleared a hold on the COMPLETED v4 30B and ran JarvisTrainQueueV4, which
+    exited in ~30s having trained nothing while v5 stayed paused.
+    """
+    qr = _registry()
+    if qr is None:
+        return {"queue": None, "detail": "queue_registry unavailable"}
+    spec = qr.detect_active()
+    if spec is None:
+        return {"queue": None, "detail": "no queue has unfinished work"}
+    aj = qr.active_job(spec)
+    if aj is None:
+        return {"queue": spec.key, "detail": f"{spec.key}: nothing unfinished"}
+    rc = qr.resume_preflight(spec, aj[0])
+    return {"queue": spec.key, "task": spec.task_name, "job": aj[0],
+            "status": aj[1], "step": rc.step, "ok": rc.ok, "detail": rc.detail}
+
+
 def detect() -> dict:
     """What is actually live right now."""
     gen_phase = None
@@ -107,6 +140,18 @@ def cmd_status() -> int:
     print("  SENTINELS (present = that stage is held)")
     for k, v in d["sentinels"].items():
         print(f"    {k:11s}: {'PRESENT' if v else '-'}")
+
+    plan = resume_plan()
+    print("  RESUME WOULD TARGET")
+    if not plan.get("queue"):
+        print(f"    {plan.get('detail')}")
+    elif not plan.get("job"):
+        print(f"    queue {plan['queue']}: {plan.get('detail')}")
+    else:
+        print(f"    queue {plan['queue']}  job {plan['job']} "
+              f"({plan['status']})  task {plan['task']}")
+        print(f"    {'from step ' + str(plan['step']) if plan['ok'] else 'ABORT'}"
+              f" — {plan['detail']}")
     return 0
 
 
@@ -159,19 +204,50 @@ def cmd_resume() -> int:
     print()
     print("  Sentinels cleared.")
 
-    # 1) training mid-queue -> hand back to the proven v4 resume path
+    # 1) training mid-queue -> resume THAT queue (never a hardcoded v4)
     if d["training_job"] or d["training_running"]:
+        plan = resume_plan()
         print(f"  Stage: TRAINING (job {d['training_job'] or 'in progress'}).")
-        print("  Resuming via the v4 resume path (train_daemon --resume auto")
-        print("  continues from the newest checkpoint; it never restarts at 0).")
+
+        if plan.get("queue") and plan["queue"] != "v5":
+            print(f"  !! The queue detected as in-progress is {plan['queue']}, "
+                  "not v5.")
+            print("  !! This is the V5 switch; refusing to resume another queue.")
+            print(f"  !! If that is intended, run it directly in {MAIN_TRAINING}:")
+            print(f"  !!     .venv\\Scripts\\python.exe resume_training.py "
+                  f"--queue {plan['queue']}")
+            notify("v5 chain", f"resume ABORTED - detected {plan['queue']}, not v5",
+                   "rotating_light")
+            return 1
+
+        if plan.get("ok") is False:
+            print(f"  !! RESUME PREFLIGHT FAILED: {plan.get('detail')}")
+            print("  !! Nothing was started and no checkpoint was touched.")
+            notify("v5 chain", f"resume ABORTED - {str(plan.get('detail'))[:200]}",
+                   "rotating_light")
+            return 1
+
+        if plan.get("job"):
+            print(f"  Queue {plan['queue']} -> job {plan['job']}, "
+                  f"task {plan['task']}.")
+            print(f"  Continues from step {plan['step']} "
+                  "(--resume auto; it never restarts at 0).")
+
         py = MAIN_TRAINING / ".venv" / "Scripts" / "python.exe"
         if py.is_file():
-            r = subprocess.run([str(py), "resume_training.py"],
-                               cwd=str(MAIN_TRAINING))
+            cmd = [str(py), "resume_training.py"]
+            if plan.get("queue"):
+                cmd += ["--queue", plan["queue"]]   # explicit: never guess v4
+            r = subprocess.run(cmd, cwd=str(MAIN_TRAINING))
             print(f"  resume_training.py exit={r.returncode}")
+            if r.returncode != 0:
+                notify("v5 chain", "resume_training.py FAILED - see the window",
+                       "rotating_light")
+                return r.returncode
         else:
             print(f"  !! venv python missing ({py}); run RESUME-TRAINING.bat by hand.")
-        notify("v5 chain", "chain resumed (training)", "arrow_forward")
+        notify("v5 chain", f"chain resumed (training, {plan.get('job') or 'v5'})",
+               "arrow_forward")
         return 0
 
     # 2) generation finished but training never started -> re-arm the watcher
