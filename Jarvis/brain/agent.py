@@ -303,6 +303,12 @@ _SMART_LANE = _os.getenv("JARVIS_SMART_LANE", "grok").strip().lower()
 # skillcache.hook call sites in respond(); when off, nothing is imported.
 _SKILLCACHE_ON = _os.getenv("JARVIS_SKILLCACHE", "0").strip().lower() in (
     "1", "on", "true", "yes")
+# Skill research (learn-from-the-web on a cache miss), default OFF. Depends on
+# the skill cache (verified plans are recorded there), so its hook-site
+# extension below additionally requires _SKILLCACHE_ON. When off, nothing is
+# imported and behavior is byte-identical.
+_SKILLRESEARCH_ON = _os.getenv("JARVIS_SKILLRESEARCH", "0").strip().lower() in (
+    "1", "on", "true", "yes")
 _ACTION_WORDS = ("open", "close", "minimize", "maximize", "restore", "focus",
                  "switch", "tab", "window", "launch", "start", "find my",
                  "screenshot", "stream")
@@ -502,6 +508,7 @@ def respond(user_text: str) -> str:
         # _execute + honesty path below; nothing is recorded unless it verifies.
         _sc_entry = None
         _sc_calls = None
+        _sr_ctx = None
         if _SKILLCACHE_ON:
             try:
                 from skillcache import hook as _skillcache
@@ -510,6 +517,24 @@ def respond(user_text: str) -> str:
                     _sc_entry, _sc_calls = _hit["entry_id"], _hit["calls"]
             except Exception as _sce:
                 print(f"[agent] skillcache lookup skipped ({type(_sce).__name__})")
+        # HOOK SITE (a) extension — skill research (JARVIS_SKILLRESEARCH,
+        # default OFF): on a cache MISS, optionally research the web + smart-
+        # lane plan a way to do it. attempt() returns either a confirm
+        # question ("ask" — the plan is SUMMARIZED and staged, nothing has
+        # run), or on the confirmed re-entry the planned calls, which feed the
+        # SAME replay path a cache hit uses (per-step _execute + honesty).
+        if _sc_calls is None and _SKILLCACHE_ON and _SKILLRESEARCH_ON:
+            try:
+                from skillresearch import hook as _skillresearch
+                _sr = _skillresearch.attempt(user_text)
+                if _sr and _sr.get("ask"):
+                    llm.record_exchange(user_text, _sr["ask"])
+                    return _sr["ask"]
+                if _sr and _sr.get("calls"):
+                    _sc_calls = _sr["calls"]
+                    _sr_ctx = _sr.get("ctx")
+            except Exception as _sre:
+                print(f"[agent] skillresearch skipped ({type(_sre).__name__})")
         # ------------------------------------------------------------------
         if _sc_calls is not None:
             calls = _sc_calls               # replay: skip model re-reasoning
@@ -618,7 +643,18 @@ def respond(user_text: str) -> str:
                 if _sc_entry is not None:
                     _skillcache.report_result(_sc_entry, _sc_ok)
                 elif _sc_ok:
-                    _skillcache.record(user_text, calls, verified=True)
+                    # A researched plan carries its provenance into the cache
+                    # (ctx {"source": "research", "query": ...}); a normal
+                    # fresh success keeps ctx=None — identical to before.
+                    _skillcache.record(user_text, calls, verified=True,
+                                       ctx=_sr_ctx)
+                # HOOK SITE (b) extension — skill research verdict: trace the
+                # researched plan's REAL outcome (tagged skill_research).
+                # Failure caches nothing (the record above requires _sc_ok).
+                if _sr_ctx is not None:
+                    from skillresearch import hook as _skillresearch
+                    _skillresearch.report(user_text, _sr_ctx, ok=_sc_ok,
+                                          calls=calls, actions=actions)
             except Exception as _sce:
                 print(f"[agent] skillcache record skipped ({type(_sce).__name__})")
         # ------------------------------------------------------------------
