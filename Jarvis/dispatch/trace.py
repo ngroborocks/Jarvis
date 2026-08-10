@@ -64,6 +64,36 @@ def _drain() -> None:
             _q.task_done()
 
 
+def _current_turn_id():
+    """The decision-trace turn id, or None outside a traced turn.
+
+    Imported lazily: dtrace imports this module (for enqueue), so a top-level
+    import here would be circular. Fail-soft — a missing dtrace just means the
+    join key is None, never a broken trace.
+    """
+    try:
+        from dispatch import dtrace
+        return dtrace.turn_id()
+    except Exception:
+        return None
+
+
+def enqueue(path: Path, rec: dict) -> None:
+    """Queue one record for `path` on the shared writer thread.
+
+    Exposed so dispatch/dtrace.py can reuse this single daemon worker instead of
+    starting a second one — the queue already carries its destination per item,
+    so one thread serves every trace sink. Fail-soft like the rest of the module.
+    """
+    try:
+        _ensure_worker()
+        _q.put_nowait((path, rec))
+    except queue.Full:
+        print(f"[trace] WARNING: trace queue full — dropping a {path.name} record")
+    except Exception as e:
+        print(f"[trace] WARNING: {type(e).__name__}: {e}")
+
+
 def outcome_of(tool_calls) -> str:
     """success|partial|fail from the REAL tool results (the ok flags), never the
     reply wording. A turn with no tool calls (pure chat/answer) counts as success."""
@@ -83,6 +113,9 @@ def make_record(*, heard, lane, route_reason, model, tool_calls, spoken_reply) -
            "real_result": c.get("real_result")} for c in (tool_calls or [])]
     return {
         "ts": datetime.now(timezone.utc).isoformat(),
+        # Join key onto decisions.jsonl / planner.jsonl / dispatch_log (None
+        # outside a traced turn). Additive: the rest of the record is unchanged.
+        "turn_id": _current_turn_id(),
         "heard": heard,
         "lane": lane,
         "route_reason": route_reason,
@@ -115,6 +148,7 @@ def make_planner_record(*, subgoal, screen_state_summary, action, real_result,
     construction — every field is observed, none assumed."""
     return {
         "ts": datetime.now(timezone.utc).isoformat(),
+        "turn_id": _current_turn_id(),          # join key (see make_record)
         "kind": "planner_step",
         "subgoal": subgoal,
         "screen_state_summary": screen_state_summary,

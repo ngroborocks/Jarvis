@@ -35,10 +35,15 @@ from memory import vault
 from tools import registry
 
 # Exact record schema (order is the documented schema order).
+# `turn_id` was appended (never inserted) so existing readers that index by
+# position are unaffected; it is the join key onto decisions.jsonl /
+# smartlane.jsonl / planner.jsonl. Timestamps could never serve as that key
+# because _unique_now() below hands out strictly-increasing SYNTHETIC stamps
+# that do not match any other sink's wall clock.
 SCHEMA = (
     "timestamp", "raw_request", "chosen_skill", "confidence",
     "alternatives_considered", "tool_calls_made", "outcome_placeholder",
-    "model_id",
+    "model_id", "turn_id",
 )
 
 # Sentinel for a not-yet-labelled outcome (later correct/incorrect labelling).
@@ -85,6 +90,12 @@ def make_record(raw_request: str, chosen_skill: str, *,
             model_id = MODEL_ID
         except Exception:
             model_id = "unknown"
+    turn_id = None
+    try:                                          # lazy: dtrace is optional
+        from dispatch import dtrace
+        turn_id = dtrace.turn_id()
+    except Exception:
+        pass
     return {
         "timestamp": _unique_now(),               # unique -> safe miss-flag ID
         "raw_request": str(raw_request or ""),
@@ -94,6 +105,7 @@ def make_record(raw_request: str, chosen_skill: str, *,
         "tool_calls_made": list(tool_calls_made or []),
         "outcome_placeholder": outcome_placeholder,
         "model_id": str(model_id),
+        "turn_id": turn_id,
     }
 
 
