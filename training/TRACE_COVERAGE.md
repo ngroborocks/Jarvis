@@ -2,6 +2,50 @@
 
 **Date:** 2026-08-09 · **Branch:** `audit/scope-v6` · **Mode:** READ-ONLY.
 
+---
+
+> ## PHASE 0 IS BUILT — 2026-08-10
+>
+> Shipped on **`fix/v5-resume-wiring`** (`596838b`, `6c0ba34`, `c208184`,
+> `2b47e07`, `3d09466`), not on this branch. §0-§3 below are kept as the gap
+> analysis that justified the work; several of their claims are now **out of date
+> because they were fixed**, not merely noted:
+>
+> - "`route_reason` is a lie by construction" — it now carries the matcher that
+>   fired plus the ones that also fired (`voice/loop.py:_record_route`).
+> - "no turn id" — `turn_id` joins all four sinks (`dispatch_log.SCHEMA` gained
+>   it as an **appended** field, so positional readers are unaffected).
+> - "no latency anywhere" — every stage and every tool call is timed.
+> - "post-STT normalization: the stage does not exist" — `voice/normalize.py` is
+>   a real, logged stage. It is still an **identity transform**; what it adds is
+>   visibility, including that the four wake-strippers disagree.
+> - "`tools_offered` is unlogged" — names **and** count, per turn.
+>
+> ### Deviations from the spec in §3-§5, and why
+>
+> | Spec said | As built | Why |
+> |---|---|---|
+> | ISO `…T14:03:22.481Z-a3f1` | `20260810T053224295Z-a3f1` | the id names the payload sidecar **directory**, and `:` is illegal in a Windows path |
+> | H14 in `brain/llm.py:_publish_stats` | `brain/agent.py:_tokens` | `llm.py` is in the operator's hard-stop list. **Consequence: the pure-chat lane (`llm.think`) reports no tokens** — a real gap, deferred |
+> | H10 returns a structured verify | H10 **observes only** | giving `_verify_click` a `{match}` return is Phase 4.1's job. Phase 0 records `match: null` where the answer is genuinely unknown rather than poaching that phase |
+> | `route.considered` "optional, expensive" | **included** | the matchers are evaluated eagerly into named locals before the dispatch chain runs, so it cost a `locals()` snapshot — not the 30-branch refactor budgeted in §5 |
+> | — | `config.warnings[]` | two config debts from `SCOPE_AUDIT.md` §6.2 surfaced as per-turn observations instead of edits (`.env` is never written) |
+>
+> ### Also corrected since the audit
+>
+> `SCOPE_AUDIT.md` §6.2 lists a duplicated `OLLAMA_MODEL` in `.env`. **That was
+> fixed independently on 2026-08-10** — the earlier line is now commented out.
+> The detector added in Phase 0 correctly reports no duplicates; it is kept
+> because the hazard recurs silently.
+>
+> Not in Phase 0, by instruction: `screen_type` / `screen_press` /
+> `screen_scroll` remain absent from `_SAFE_TOOLS`. They enter with their
+> confirm gates and verify-after-step in the later phase, per V6_PLAN.
+>
+> Read a trace with: `python training/trace_review.py --last 10`
+
+---
+
 The question this answers: *for one spoken turn, can we reconstruct every
 decision Jarvis made and why?* Today the answer is no. We can reconstruct **what
 happened** — we cannot reconstruct **why**, and we cannot see **where the time
