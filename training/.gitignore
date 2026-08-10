@@ -1,0 +1,48 @@
+# Training pipeline — ignore heavy/generated artifacts, keep code + small evidence.
+
+# Python environment (multi-GB)
+.venv/
+
+# Vendored llama.cpp source + prebuilt binaries (large, re-fetchable)
+vendor/
+
+# Training run outputs: adapters, checkpoints, merged weights (large)
+runs/
+runs_queue/
+merged/
+
+# Live queue-runner state (rewritten every step transition) + single-instance lock
+queue_state.json
+*.lock
+
+# Unsloth JIT-compiled trainer cache (regenerated on demand)
+unsloth_compiled_cache/
+
+# Model weight blobs
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.onnx
+
+# Python caches
+__pycache__/
+*.pyc
+
+# PAUSE sentinel / transient daemon state
+/PAUSE
+
+# Real-trace-derived training data: mirrors the vault trace gitignore (private
+# user utterances). The THROWAWAY synthetic set carries no private data and IS tracked.
+data/train.jsonl
+
+# Noisy process logs (UTF-16 / ANSI). Keep only curated evidence: *.txt, *.json,
+# and the daemon pause/resume proof.
+logs/*.log
+logs/*.out
+logs/*.err
+!logs/daemon_test.log
+
+# Kept intentionally (tracked): scripts/, configs/, data/*.jsonl, logs/*.txt|*.log,
+# REPORT.md, requirements-lock.txt, and the *.py source.
+data/train_real.jsonl

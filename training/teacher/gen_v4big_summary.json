@@ -1,0 +1,23 @@
+{
+  "seeds": 4573,
+  "main_spend": 2.242,
+  "opus_fallback": {
+    "retried": 151,
+    "passed": 108,
+    "spend": 4.939
+  },
+  "total_spend": 7.181,
+  "total_pass": 3913,
+  "pass_matrix": {
+    "action/A": 501,
+    "action/B": 695,
+    "action/C": 297,
+    "clarify/A": 447,
+    "clarify/B": 541,
+    "clarify/C": 386,
+    "honest_failure/A": 473,
+    "honest_failure/B": 307,
+    "honest_failure/C": 266
+  },
+  "elapsed_min": 85.8
+}

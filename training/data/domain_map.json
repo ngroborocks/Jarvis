@@ -1,0 +1,42 @@
+{
+  "version": "v4-big-1",
+  "note": "Every model-callable tool assigned to exactly ONE domain. Domains split the eventual specialist experiment (three 8Bs); trace CATEGORIES (action/clarify/honest_failure) are behaviors and are never a training split. Non-tool honest_failure themes are mapped by what they concern: system/settings/media-control -> A, deletion/file-ish -> B, comms/purchase/finance/web -> C.",
+  "domains": {
+    "A": {
+      "name": "system-apps-desktop",
+      "tools": [
+        "app_open", "window_list", "window_minimize", "window_restore",
+        "window_maximize", "window_focus", "window_close",
+        "screen_capture", "screen_describe", "screen_click",
+        "obs_start_stream", "obs_stop_stream", "obs_scene",
+        "system_stats", "gpu_status", "process_list", "network_info",
+        "clipboard_read"
+      ]
+    },
+    "B": {
+      "name": "files-notes-data",
+      "tools": [
+        "file_search", "file_open", "file_read", "folder_list",
+        "note_add", "note_read", "task_add", "task_list", "task_done",
+        "journal_add", "journal_read", "reminder_add", "reminder_list",
+        "flashcard_add", "flashcard_quiz", "contact_add", "contact_lookup",
+        "vault_search", "vault_read", "vault_recall"
+      ]
+    },
+    "C": {
+      "name": "info-web-meta-comms",
+      "tools": [
+        "browser_tab", "daily_brief", "calculate", "regex_test",
+        "dispatch_status", "skill_list", "usage_report", "self_check",
+        "vault_review"
+      ]
+    }
+  },
+  "nontool_theme_domains": {
+    "system/no-tool": "A", "media/no-tool": "A",
+    "deletion/no-tool": "B", "files/no-delete-tool": "B",
+    "missing-item/real-fail": "B",
+    "comms-purchase/no-tool": "C", "messaging/no-tool": "C",
+    "purchase/no-tool": "C", "finance/no-tool": "C", "calendar/no-tool": "C"
+  }
+}

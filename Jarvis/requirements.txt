@@ -1,0 +1,71 @@
+# Jarvis Phase 0 dependencies.
+#
+# IMPORTANT: use Python 3.11. openWakeWord has a known break on 3.13+, and the
+# voice stack is happiest on 3.11. Also install OUTSIDE pip:
+#   - espeak-ng        (system binary; Kokoro's phonemizer backend)
+#   - Ollama           (https://ollama.com)  then:  ollama pull llama3.1:8b
+#
+# For GPU acceleration, install the CUDA build of torch for your card before/after
+# this file (see https://pytorch.org). CPU works too, just slower.
+
+# Newer RealtimeSTT splits the STT engine and VAD into optional installs:
+#   - faster-whisper : the transcription engine (RealtimeSTT[faster-whisper])
+#   - silero-vad     : voice-activity detection; the pip package ships the model,
+#                      which avoids RealtimeSTT's interactive torch.hub trust prompt.
+RealtimeSTT[faster-whisper]
+faster-whisper
+silero-vad
+openwakeword
+ollama
+sounddevice
+numpy
+kokoro>=0.9.4
+soundfile
+# Pin transformers to the 4.x line: Kokoro pulls transformers but doesn't cap it,
+# and transformers 5.x references torch.float8_e8m0fnu (needs torch >= 2.7), which
+# crashes Kokoro's AlbertModel import on torch 2.6. 4.x is what Kokoro targets.
+transformers>=4.48,<5
+
+# In-process global hotkeys for the kill switches (F9/F10/F11) — replaces the
+# AHK->tempfile chain so a keypress fires the kill action directly.
+keyboard
+
+# --- Phase 2: Claude dispatch ---
+# python-dotenv : load .env secrets at runtime (config.py degrades gracefully
+#                 without it, but dispatch needs the API key from .env).
+# winotify      : Windows toast for desktop notify-on-done (optional; notify.py
+#                 falls back to a console line if it's missing).
+python-dotenv
+winotify
+
+# --- Phase 3B/3C: tools (all optional; imported lazily inside each tool, so the
+# voice stack still runs if these aren't installed — the tool just reports it) ---
+# playwright   : browser control. After install run:  playwright install chromium
+# obsws-python : OBS control over obs-websocket v5.
+# Web search uses the stdlib (DuckDuckGo Instant Answer API) — no package needed.
+playwright
+obsws-python
+
+# Phase 4 (all optional, lazy imports — voice stack runs fine without them):
+# mss       : fast multi-monitor screenshot (fallback: Pillow's ImageGrab)
+# Pillow    : screenshot fallback + image utils
+# watchdog  : real-time inbox folder watching (fallback: on-demand polling)
+# pywinauto : background window-targeted input injection (4C)
+mss
+Pillow
+watchdog
+pywinauto
+
+# Phase 5 (UI overlay, optional — voice stack never imports pygame):
+# pygame : the full-screen cyan-on-black HUD (particle sphere + instrument panels).
+#          Only the overlay process needs it; if it's missing, `python -m ui.overlay`
+#          prints a pip hint and exits without touching the voice stack.
+# psutil : real CPU% / RAM% for the SYSTEM VITALS gauges. If absent, those gauges
+#          show "n/a" — nothing crashes.
+pygame
+psutil
+
+# Phase 8 — Computer Control Loop (vision-guided screen control, optional/lazy):
+# pyautogui : real mouse/keyboard for screen_click / screen_type / screen_scroll
+#             (the vision side uses the Ollama VLM in JARVIS_VISION_MODEL).
+pyautogui

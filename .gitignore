@@ -1,0 +1,50 @@
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# --- Secrets (read at runtime; never commit) ---
+.env
+*.key
+
+# --- Model files (downloaded, large) ---
+*.onnx
+*.gguf
+*.bin
+*.pt
+*.pth
+*.safetensors
+models/
+
+# --- Working memory (wiped/rebuilt at runtime; see CLAUDE.md memory tiers) ---
+journal.md
+
+# --- Phase 6 learned-topic stores (can be large; survive FORGET) ---
+memory/topics/
+Jarvis/memory/topics/
+
+# --- Thought logs (daily activity records) ---
+memory/thoughts/
+Jarvis/memory/thoughts/
+
+# --- Runtime ledgers ---
+agents_budget.json
+
+# --- Routines (user-taught, persist across FORGET; machine-specific) ---
+routines.json
+
+# --- Audio output & logs ---
+*.wav
+*.mp3
+out.wav
+*.log
+
+# --- OS / IDE junk ---
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
