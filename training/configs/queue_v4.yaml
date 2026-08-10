@@ -1,0 +1,41 @@
+# ============================================================================
+# TRAINING QUEUE v4 — sequential, unattended, resume-on-reboot.
+#
+# PRIORITY RATIONALE: the 30B generalist runs FIRST because it is the main
+# result of the experiment (generalist vs specialists); if the box loses days
+# to a failure mid-queue, the generalist is already banked. The three 8B
+# domain specialists follow (A system / B files / C info per
+# training/data/domain_map.json). Each specialist trains on its DOMAIN slice
+# carrying the full behavior mix — trace categories (action/clarify/
+# honest_failure) are behaviors and are NEVER a training split.
+#
+# MERGES ARE DEFERRED: adapters only; RunPod fp16 merge on the operator's
+# return per MERGE_V3_RUNBOOK.md. The live brain is never touched.
+# ============================================================================
+queue:
+  - name: 30b-general
+    config: configs/queue_30b_general.yaml
+    dataset: data/train_v4_big.jsonl
+    est_min_per_step: 3.2        # measured on the v2 30B run (same recipe)
+  - name: 8b-domainA
+    config: configs/queue_8b_domainA.yaml
+    dataset: data/train_v4_domainA.jsonl
+    est_min_per_step: 0.6        # dense-8B estimate; refined after first checkpoint
+  - name: 8b-domainB
+    config: configs/queue_8b_domainB.yaml
+    dataset: data/train_v4_domainB.jsonl
+    est_min_per_step: 0.6
+  - name: 8b-domainC
+    config: configs/queue_8b_domainC.yaml
+    dataset: data/train_v4_domainC.jsonl
+    est_min_per_step: 0.6
+
+preflight:
+  gpu_name_contains: "5090"
+  min_disk_free_gb: 60
+
+adapter_bank: 'C:\Users\NEILG\Desktop\jarvis_adapter_bank'
+state_file: queue_state.json
+retries_per_job: 1               # one --resume auto retry, then skip to next job
+cooldown_min_between_jobs: 45    # thermal break between jobs (operator request; 30-60)
+power_limit_watts: 400           # nvidia-smi -pl on the 5090 (needs admin; soft-fails)

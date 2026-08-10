@@ -1,0 +1,10 @@
+reviews:
+  path_filters:
+    - "!**/vendor/**"
+    - "!**/llama.cpp/**"
+    - "!**/.venv/**"
+    - "!**/runs_queue/**"
+    - "!**/data/**"
+    - "!**/*.gguf"
+    - "!**/*.jsonl"
+    - "!**/node_modules/**"

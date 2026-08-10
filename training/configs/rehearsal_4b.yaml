@@ -1,0 +1,27 @@
+# Phase 4 rehearsal — QLoRA on Qwen3-4B over the REAL multi-turn training split.
+# Validates the multi-turn formatter/masking on real data before the 30B run.
+model: unsloth/Qwen3-4B-unsloth-bnb-4bit
+max_seq_length: 2048
+load_in_4bit: true
+lora: {r: 16, alpha: 32, dropout: 0.0, target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+dataset: data/train_real.jsonl
+text_field: text
+train:
+  num_train_epochs: 2
+  max_steps: -1
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-4
+  warmup_steps: 5
+  logging_steps: 5
+  save_steps: 50
+  gradient_checkpointing: true
+  optim: adamw_8bit
+  lr_scheduler_type: linear
+  weight_decay: 0.01
+  seed: 3407
+masking: {instruction_part: "<|im_start|>user\n", response_part: "<|im_start|>assistant\n"}
+runs_dir: runs
+checkpoint_every: 50
+pause_sentinel: PAUSE
+export: {ollama_tag: dryrun-4b-real, quantization: Q4_K_M, smoke_prompt: "Open Spotify.", num_predict: 256, num_ctx: 4096}
