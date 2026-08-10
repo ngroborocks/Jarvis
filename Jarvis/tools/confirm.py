@@ -41,11 +41,38 @@ _YES_RE = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in _YES) + r")\b")
 _NO_RE = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in _NO) + r")\b")
 
 
+def _dtrace(**fields) -> None:
+    """Record a confirm-gate transition in the decision trace (H11). Fail-soft;
+    the gate's behaviour is never affected."""
+    try:
+        from dispatch import dtrace
+        # Its own stage, not folded into `reply` — a gate transition is a
+        # decision in its own right, and merging it into reply would mix it with
+        # the spoken outcome. annotate_step is a no-op when no tool ran.
+        dtrace.record("confirm", **fields)
+        dtrace.annotate_step(confirm_gate=fields)
+    except Exception:
+        pass
+
+
+def _staging_turn_id() -> str | None:
+    try:
+        from dispatch import dtrace
+        return dtrace.turn_id()
+    except Exception:
+        return None
+
+
 def stage(description: str, fn: Callable[[], str]) -> str:
     """Stage `fn` behind a confirmation. Returns the question to speak."""
     global _pending
+    # The staging turn's id is remembered so the LATER turn that resolves this
+    # gate can point back at it. Without it a staged action and a completed one
+    # are indistinguishable in the trace, and the resolving "yes" lands in a
+    # different row with no link home.
     _pending = {"desc": description, "fn": fn, "t0": time.time(),
-                "reasked": False}
+                "reasked": False, "turn_id": _staging_turn_id()}
+    _dtrace(state="staged", desc=description[:160])
     return f"{description} — shall I proceed, sir?"
 
 
@@ -71,9 +98,13 @@ def resolve(user_text: str) -> str | None:
     # Safety: a negative anywhere wins, even alongside a yes ("yes — no, stop").
     if _NO_RE.search(t):
         _pending = None
+        _dtrace(state="cancelled", ref_turn_id=p.get("turn_id"),
+                desc=str(p.get("desc"))[:160])
         return "Cancelled, sir."
     if _YES_RE.search(t):
         _pending = None
+        _dtrace(state="resolved", ref_turn_id=p.get("turn_id"),
+                desc=str(p.get("desc"))[:160])
         try:
             return p["fn"]()
         except Exception as e:

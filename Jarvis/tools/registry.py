@@ -13,6 +13,7 @@ registers a couple of safe built-ins so the routine engine has something to run.
 """
 
 import contextvars
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -66,6 +67,33 @@ class ToolError(Exception):
     """Raised when a tool can't be run (missing, gated without opt-in, etc.)."""
 
 
+def _dtrace_step(name, args, kwargs, result, ok, ms, gated) -> None:
+    """Mirror one executed tool call into the decision trace (H8).
+
+    This is the single execution chokepoint for every tool in the system, so it
+    is the only place per-step LATENCY can be measured — nothing timed a tool
+    call before. For structured tools (dtrace.PAYLOAD_TOOLS) the FULL result is
+    archived to a sidecar and referenced by sha256, because the 200/600-char
+    caps above truncate a screen_locate payload after roughly four elements.
+
+    Imported lazily and wrapped whole: tools.registry is imported by nearly
+    everything (including dispatch.log), so a top-level import would be
+    circular, and tracing must never be able to fail a tool call.
+    """
+    try:
+        from dispatch import dtrace
+        if not dtrace.active():
+            return
+        sha = None
+        if ok and name in dtrace.PAYLOAD_TOOLS:
+            sha = dtrace.payload(name, result)
+        dtrace.add_step(tool=name, args=_trace_args(args, kwargs),
+                        result=str(result)[:600], ok=ok, ms=ms, gated=gated,
+                        result_sha256=sha)
+    except Exception:
+        pass
+
+
 def register(name: str, fn: Callable, *, gated: bool = False,
              description: str = "") -> None:
     """Register (or replace) a tool under `name`."""
@@ -95,16 +123,22 @@ def run(name: str, *args, allow_gated: bool = False, **kwargs):
     if tool.gated and not allow_gated:
         raise ToolError(f"tool {name!r} is gated and requires an explicit trigger")
     buf = _trace.get()
+    _t0 = time.perf_counter()
     try:
         result = tool.fn(*args, **kwargs)
     except Exception as e:
+        _ms = int((time.perf_counter() - _t0) * 1000)
         if buf is not None:
             buf.append({"name": name, "args": _trace_args(args, kwargs),
                         "real_result": f"{type(e).__name__}: {e}", "ok": False})
+        _dtrace_step(name, args, kwargs, f"{type(e).__name__}: {e}", False,
+                     _ms, tool.gated)
         raise
+    _ms = int((time.perf_counter() - _t0) * 1000)
     if buf is not None:
         buf.append({"name": name, "args": _trace_args(args, kwargs),
                     "real_result": str(result)[:600], "ok": True})
+    _dtrace_step(name, args, kwargs, result, True, _ms, tool.gated)
     return result
 
 
