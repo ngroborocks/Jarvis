@@ -97,17 +97,20 @@ def _flag(name: str, default: str = "") -> bool:
     return os.getenv(name, default).strip().lower() in ("1", "on", "true", "yes")
 
 
-def _env_duplicate_keys() -> list[str]:
+def _env_duplicate_keys(env_path: "Path | None" = None) -> list[str]:
     """KEY NAMES (never values — rule #3) declared more than once in .env.
 
     python-dotenv builds its mapping in file order, so a duplicated key means
-    the earlier line is dead config that still READS as authoritative. Today
-    OLLAMA_MODEL is declared twice. Surfacing it here makes the hazard visible
-    in every trace row until the file is fixed, without editing .env.
-    Computed once at import; .env is not re-read per turn.
+    the earlier line is dead config that still READS as authoritative. Surfacing
+    it here makes the hazard visible in every trace row until the file is fixed,
+    without editing .env. Computed once at import; .env is not re-read per turn.
+
+    `env_path` is injectable so the detector itself can be tested against a
+    synthetic file — the real .env has no duplicates today (the OLLAMA_MODEL one
+    has since been fixed), so without this the test would prove nothing.
     """
     try:
-        env = Path(__file__).resolve().parent.parent / ".env"
+        env = env_path or (Path(__file__).resolve().parent.parent / ".env")
         if not env.is_file():
             return []
         seen: dict[str, int] = {}
