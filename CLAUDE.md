@@ -40,7 +40,9 @@ the boss/operator. Both names kept; confirm whether these are the same person
   `ad815644918f`), vision `qwen2.5vl:7b` (RTX 4070 Ti, digest `5ced39dfa4ba`).
   Digests of record: `CHECKPOINT.md`.
 - Cloud smart lane / teacher: Anthropic API. (A legacy Gemini smart-lane path may
-  linger in code [VERIFY-IN-REPO] — Anthropic is canonical.)
+  linger in code [VERIFY-IN-REPO] — Anthropic is canonical.) The v6 cascade adds
+  an OpenRouter cloud tier (Kimi K3 / GLM / DeepSeek) beside the Claude smart
+  lane — see *Router / cascade* under Architecture.
 - Voice: faster-whisper (STT) + Kokoro (TTS), both pinned to the 4070 Ti —
   PyTorch lacks sm_120/Blackwell support, so nothing Torch-based runs on the 5090.
 - Playwright (browser) · OBS websocket (streaming) · DuckDuckGo (keyless search)
@@ -50,6 +52,9 @@ the boss/operator. Both names kept; confirm whether these are the same person
   crash recovery) → Obsidian-style `vault/` (permanent knowledge; currently
   gitignored). Working memory is wiped by FORGET; routines/skills persist across
   FORGET; the vault is the optional long-term store.
+- Skill cache (built, `feat/skill-cache`): SQLite verified command→plan cache
+  with embedding retrieval and `qwen3:8b` argument adaptation. Tier 0 of the
+  cascade.
 - Traces: every turn, all lanes, appends one JSONL record to
   `vault/traces/smartlane.jsonl` via `dispatch/trace.py` — the future training set.
 - Kill switches via AutoHotkey v2.
@@ -58,18 +63,30 @@ the boss/operator. Both names kept; confirm whether these are the same person
 
 - **Heavy agent jobs:** HYBRID. Local model is the always-on brain; dispatch big
   coding tasks to Claude Code / Claude Agent SDK headless.
-- **Local model:** start with `llama3.1:8b` via Ollama. (Easy to swap later.)
-  <!-- CONFLICT: this Phase-0 decision says llama3.1:8b; the Stack section above,
-  CHECKPOINT.md, and the live .env run qwen3:30b-a3b; dispatch/model_config.py
-  defaults to qwen3:14b and brain/llm.py still defaults to llama3.1:8b (V6_PLAN
-  lists that split default as a Phase-0 debt). Kept verbatim as the historical
-  decision; the operative brain today is qwen3:30b-a3b. -->
+- **Local model:** `qwen3:30b-a3b` via Ollama on the RTX 5090 (DECISIONS.md D1,
+  CHECKPOINT.md). Phase 0 started on `llama3.1:8b`; that was a starting point,
+  not the standing decision, and the swap is recorded. Code defaults still lag
+  it — `dispatch/model_config.py` defaults to `qwen3:14b` and `brain/llm.py` to
+  `llama3.1:8b` — which V6_PLAN lists as a Phase-0 debt, not a decision. The
+  live pick is `OLLAMA_MODEL` in `.env`.
 - **Persona:** concise, dry, helpful — "Jarvis." No markdown/lists/emojis in
   spoken replies. (Mick will edit the persona string.)
 - **OS:** Windows (kill switches via AutoHotkey v2).
 - **Language:** Python 3.11+.
 - **GPU split is deliberate:** 5090 = inference + future QLoRA; 4070 Ti = voice +
-  vision.
+  vision (and the v6 router classifier).
+- **Router is a classifier, not an LLM.** Sentence-embedding + small head on the
+  4070 Ti; supersedes rule-based lane gating once built. Details under
+  Architecture.
+- **No Hermes Agent framework.** Evaluated and rejected twice: prompt-space skill
+  loop, incompatible tool-call format, wrong deployment model. "Teach it" mode is
+  built on our own skill-research loop instead (see *Skills*).
+- **No live self-authored tools.** The live brain never writes or loads its own
+  tool code at runtime. Tool gaps are detected, logged, and batch-authored by a
+  Claude Code agent as flagged-off PRs (see *Skills*).
+- **Domain-specialist track retired.** The `domainA/B/C-v5` 8B specialists are
+  not relaunched; the 8B-vs-30B question is answered by the bake-off's
+  8B-general candidate (see *Brain training*).
 
 ## Architecture
 
@@ -81,16 +98,50 @@ router, agent dispatch.
 
 - Routing: fast lane (local qwen3) first; smart-lane escalation only on explicit
   search/escalation triggers — never silent.
+  <!-- CONFLICT: the v6 cascade below auto-escalates one tier (up to the cloud
+  tier) whenever the honesty chokepoint fails, with no explicit user trigger.
+  DECISIONS.md D1 also rejects "silent auto-escalation". Both kept: either the
+  cascade's cloud step must stay behind an explicit trigger / confirm, or this
+  invariant is being relaxed to "never silent AND never unlogged". Decide. -->
 - Brain calls default `/no_think`; thinking is an explicit per-request escalation
   for planner/complex turns [VERIFY-IN-REPO: baseline may still be thinking-on].
 - Honesty chokepoint is non-negotiable: `outcome` derives from real tool results,
   never from reply wording. A truthful failure beats a fabricated success — fake
   successes also poison the training traces.
 - New capabilities ship flag-gated, default OFF (`JARVIS_PLANNER`,
-  `JARVIS_COUNCIL` pattern), until validated live.
+  `JARVIS_COUNCIL`, `JARVIS_MICRO_TIER` pattern), until validated live.
 - Skills in medical/legal/finance/health/security domains are info-only. No
   advice, no actions.
 - Tool registry must never load empty — startup asserts and aborts loudly.
+- A cloud model never executes tools directly (see *Cloud escalation contract*).
+
+### Router / cascade (v6 direction — design decided, router not yet built)
+
+- **Router = classifier, not an LLM.** Sentence-embedding + small head, runs on
+  the 4070 Ti in ~20–50 ms. It predicts a complexity bucket — trivial / standard
+  / long-horizon — never a step count.
+- **Tiers, cheapest first:**
+  0. skill-cache instant replay (built);
+  1. micro tier — `qwen3:1.7b`, `JARVIS_MICRO_TIER`, off by default (registered);
+  2. fast tier — 8B, the bake-off pick (pending);
+  3. standard tier — 30B, the current brain;
+  4. cloud tier — OpenRouter (Kimi K3 / GLM / DeepSeek) or the Claude smart lane.
+- **Escalation-on-failure is the safety backstop:** an honesty-chokepoint failure
+  at any tier auto-escalates one tier and retries. (See the CONFLICT note on the
+  routing invariant above for how this squares with explicit-only escalation.)
+- **Training data for the router** is the Phase-0 decision-trace logging: the
+  per-stage `because` fields (`dispatch/dtrace`, hooks H5–H7) are the collector.
+- **Status:** design decided; skill-cache and micro-tier registration built;
+  the router itself is not yet built.
+
+### Cloud escalation contract (OpenRouter / Kimi K3 / any frontier model)
+
+- A cloud model never executes tools directly. Reuse the `feat/skill-research`
+  contract: the cloud model returns a schema-validated JSON plan → staged behind
+  confirm → executed by the local dispatcher → verified by the honesty chokepoint
+  → cached only on verified success.
+- Implement by extending the parked `BrainProvider` abstraction with an
+  `OpenRouterProvider` alongside `OllamaProvider` / `AnthropicProvider`.
 
 ## HARD RULES (do not violate)
 
@@ -163,6 +214,23 @@ packets (TASK / CONTEXT / DONE-WHEN / FORBIDDEN). Coders:
   journal+routines) · optional PURGE (guarded, deletes journal + long-term + cuts
   network).
 
+## Skills: cache, teach mode, tool gaps
+
+- **Skill cache (built, `feat/skill-cache`):** SQLite cache of verified
+  command→plan pairs, embedding retrieval, `qwen3:8b` adapts arguments to the new
+  utterance. Only verified runs are written. This is cascade tier 0.
+- **Skill research (`feat/skill-research`):** on a cache miss, plan → confirm →
+  execute → verify; a verified run is cached. This loop is the contract every
+  higher tier (including cloud) plans through.
+- **Explicit "teach it" mode:** a voice trigger invokes the skill-research loop
+  on demand instead of only lazily on a cache miss. Verified runs write straight
+  to the skill cache. (This is the in-house replacement for the rejected Hermes
+  Agent skill loop.)
+- **Tool-gap detection, not live codegen:** on a real miss — no tool can do it —
+  log a `tool_gap` record. A human reviews it, then dispatches a Claude Code
+  agent to author the tool as a flagged-off PR: the same batch process that
+  built the existing skills. The live brain never writes or loads tool code.
+
 ## Build phases — do ONE per session, then stop
 
 - **Phase 0 — Talk loop + GPU launcher.** Foundation: wake → STT → LLM → TTS,
@@ -186,6 +254,9 @@ packets (TASK / CONTEXT / DONE-WHEN / FORBIDDEN). Coders:
 - `.gitignore`: `.venv/`, `__pycache__/`, `*.onnx`/model files, `.env`,
   `journal.md`, audio out.
 - After each phase: a short note in `README.md` on how to run/test that phase.
+- Code review: CodeRabbit via Cowork. "Review skipped" on a non-default-branch
+  PR is expected — trigger it manually. It runs well as a Cowork task on a
+  second monitor.
 
 ## Repo structure (target)
 
@@ -203,7 +274,8 @@ README.md   CLAUDE.md
   expect the full count, 80 registered / 47 callable).
 - Tests: `pytest -q` (house prompts have also used `python -m tests.*`).
 - Models present: `ollama list` — digests must match CHECKPOINT.md.
-- Feature flags via env: `JARVIS_PLANNER`, `JARVIS_COUNCIL` (default off).
+- Feature flags via env: `JARVIS_PLANNER`, `JARVIS_COUNCIL`, `JARVIS_MICRO_TIER`
+  (all default off).
 
 ## Brain training — architecture decision pending (2026-07-15)
 
@@ -213,6 +285,11 @@ swappable) **vs** THREE domain-split 8B specialists + a manager/router.
 Specialists split by **DOMAIN** per `training/data/domain_map.json`:
 A = system/apps/desktop control · B = files/notes/data · C = info/web/meta/comms.
 Each specialist carries its own FULL behavior mix.
+<!-- CONFLICT: the v6 direction (below, and the Decisions list) retires the
+domainA/B/C-v5 specialist track and folds the 8B-vs-30B question into the
+bake-off's 8B-general candidate. The paragraph above describes that experiment
+as still pending. Both kept: if the retirement stands, this paragraph becomes
+history and the heading should drop "decision pending". -->
 
 **Hard invariant:** trace CATEGORIES — action / clarify / honest_failure —
 are *behaviors* (act / ask / admit). They are tagged on every trace but must
@@ -229,6 +306,21 @@ base model choices (30B MoE vs qwen3:8b), the per-job data files above, and
 the proven QLoRA recipe (`training/configs/brain_30b_v*.yaml`, RunPod merge
 per `training/MERGE_V3_RUNBOOK.md`).
 
+**8B vs 30B — folded into the bake-off (v6 direction):** the `domainA/B/C-v5`
+specialist track is retired — do not relaunch it. The bake-off's 8B-general
+candidate answers the fast-tier question directly. The real "different base
+model" question IS the bake-off, and it is gated on two fixes first: the
+any-hit grader (`grade_tier0.grade_v2` passes on any intersection of called
+and expected tools) and expanding the holdout from 40 to ~150 tasks.
+
+**Training vs configuration (v5.1):** v5.1 needs plumbing and data fixes, not
+more scale. `b3-0112` needs `screen_locate` wired in; `b3-0092` needs its
+hard-negative seed corrected plus a small targeted retrain.
+
+**Present-readiness:** v4 (90 % pass, zero fabrications) is demo-safe today.
+Do not demo v5.1 until the two fixes above land and it is promoted through
+the gate.
+
 **Runtime council (condensed local option):** default runtime = Planner +
 Verifier/Safety (+ Executor when acting) as the always-on lanes; the full
 6-role council is reserved for OFFLINE grading/eval passes, not the live
@@ -237,5 +329,5 @@ voice loop (latency + VRAM).
 **Micro-tier candidate (2026-09-07, experimental, OFF):** `qwen3:1.7b`
 (Ollama digest `8f68893c685c`, 1.4 GB Q4_K_M, tools + thinking) is registered
 in `dispatch/model_config.py` as `MICRO_TIER` behind `JARVIS_MICRO_TIER=0`. It
-is a bake-off candidate only (see `training/eval/run_eval.py`); it is not wired
-into live routing.
+is a bake-off candidate only (see `training/eval/run_eval.py`) and cascade
+tier 1 once the router exists; it is not wired into live routing.
