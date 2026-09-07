@@ -85,7 +85,7 @@ def main() -> int:
         results[model] = mets
         print(f"[eval] {model}: {mets}", flush=True)
 
-    out = EVAL_DIR / "eval_results_fullmerge.json"
+    out = EVAL_DIR / args.out          # was hardcoded; --out was parsed and ignored (V6_PLAN debt)
     out.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"[eval] wrote {out}", flush=True)
     return 0

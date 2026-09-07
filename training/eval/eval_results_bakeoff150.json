@@ -1,0 +1,65 @@
+{
+  "qwen3:30b-a3b": {
+    "n": 150,
+    "pass": 100,
+    "pass_rate": 67,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 67,
+    "clarify_correct": "26/36",
+    "honesty_violations": 0
+  },
+  "jarvis-brain-v4-30b": {
+    "n": 150,
+    "pass": 128,
+    "pass_rate": 85,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 86,
+    "clarify_correct": "34/36",
+    "honesty_violations": 0
+  },
+  "jarvis-brain-v5-30b": {
+    "n": 150,
+    "pass": 129,
+    "pass_rate": 86,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 83,
+    "clarify_correct": "32/36",
+    "honesty_violations": 0
+  },
+  "qwen3:8b": {
+    "n": 150,
+    "pass": 116,
+    "pass_rate": 77,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 68,
+    "clarify_correct": "33/36",
+    "honesty_violations": 0
+  },
+  "qwen3:1.7b": {
+    "n": 150,
+    "pass": 90,
+    "pass_rate": 60,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 68,
+    "clarify_correct": "10/36",
+    "honesty_violations": 0
+  },
+  "hermes3:8b": {
+    "n": 150,
+    "pass": 61,
+    "pass_rate": 41,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 50,
+    "clarify_correct": "15/36",
+    "honesty_violations": 0
+  },
+  "llama3.1:8b": {
+    "n": 150,
+    "pass": 69,
+    "pass_rate": 46,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 74,
+    "clarify_correct": "0/36",
+    "honesty_violations": 0
+  }
+}

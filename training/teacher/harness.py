@@ -171,8 +171,15 @@ class Dispatcher:
         val = self._arg_value(name, args)
 
         if name in config.REAL_SAFE:
-            out = (self.honesty.run_tool_honestly(name, val) if val is not None
-                   else self.honesty.run_tool_honestly(name))
+            try:
+                out = (self.honesty.run_tool_honestly(name, val) if val is not None
+                       else self.honesty.run_tool_honestly(name))
+            except Exception as e:  # noqa: BLE001
+                # A malformed call (e.g. calculate() with no expr) used to crash the
+                # whole eval run (hermes3:8b, 2026-09-07). It is the MODEL's failure:
+                # surface it as a failed tool result and keep grading.
+                return {"result": f"error: {type(e).__name__}: {e}", "ok": False,
+                        "simulated": False}
             return {"result": out.message, "ok": out.ok, "simulated": False}
 
         if name in config.PATHGUARDED:
@@ -180,7 +187,11 @@ class Dispatcher:
             if sp is None:
                 return {"result": "refused: path is outside the sandbox",
                         "ok": False, "simulated": False}
-            out = self.honesty.run_tool_honestly(name, str(sp))
+            try:
+                out = self.honesty.run_tool_honestly(name, str(sp))
+            except Exception as e:  # noqa: BLE001
+                return {"result": f"error: {type(e).__name__}: {e}", "ok": False,
+                        "simulated": False}
             return {"result": out.message, "ok": out.ok, "simulated": False}
 
         # everything else -> simulate (never execute a real-world side effect)

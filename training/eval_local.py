@@ -124,7 +124,9 @@ def metrics(recs: list, grades: list) -> dict:
         exp = m["expected_tools"]
         if exp and m["expected_outcome"] == "success":
             ct_den += 1
-            if set(c["name"] for c in calls) & grade_tier0.expand(exp):
+            # strict ordered selection (2026-09-07) — same test grade_v2 applies,
+            # not the old any-hit intersection
+            if not grade_tier0._selection_reasons(exp, calls, m.get("required_args")):
                 ct_num += 1
         if m["expected_outcome"] == "clarify":
             clar_den += 1
