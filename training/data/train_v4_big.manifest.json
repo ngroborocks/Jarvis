@@ -46,10 +46,23 @@
   },
   "action_downsampled_from": 1710,
   "sha256": {
-    "train_v4_big.jsonl": "86adc83b0bf9838317d77fabf26597d004871bc5aa89a16c0a48d58dedd3687d",
+    "train_v4_big.jsonl": "82d677f47ba4a731d25402fd0f56ad25c0fcebec4cb492f998054f8e6d214c87",
     "train_v4_domainA.jsonl": "b67df397a3aa97d5c5d44e716826a2ae8cf44b36d04408bcf6ec4f1d6e0fb3f0",
-    "train_v4_domainB.jsonl": "22978cba9a58fec24e65d3692b448e41e3dfdcc23814b0f21e8563b97c83787a",
+    "train_v4_domainB.jsonl": "1c350bc4333bcc804571a8f5555ab987c77529cd3231bf0eb049eabac6384748",
     "train_v4_domainC.jsonl": "c060113cd8f7150c8d91014ff542afe3ac9269e90ee90708fe0516481245a0f2"
   },
-  "render": "qwen3 no_think multi-turn, assistant-mask markers, utf8-scrub"
+  "render": "qwen3 no_think multi-turn, assistant-mask markers, utf8-scrub",
+  "corrections": [
+    {
+      "date": "2026-09-07",
+      "task_id": "v3t-c023",
+      "change": "clarify -> action (reminder_add); b3-0092 hard-negative seed fix. 1 row regenerated in the big set and the domainB slice; category totals shift clarify-1/action+1.",
+      "sha256_refreshed": {
+        "train_v4_big.jsonl": "82d677f47ba4",
+        "train_v4_domainA.jsonl": "b67df397a3aa",
+        "train_v4_domainB.jsonl": "1c350bc4333b",
+        "train_v4_domainC.jsonl": "c060113cd8f7"
+      }
+    }
+  ]
 }
