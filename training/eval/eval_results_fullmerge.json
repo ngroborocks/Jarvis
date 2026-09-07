@@ -1,20 +1,20 @@
 {
-  "qwen3:30b-a3b": {
+  "jarvis-brain-v4-30b": {
     "n": 40,
-    "pass": 30,
-    "pass_rate": 75,
+    "pass": 38,
+    "pass_rate": 95,
     "valid_call_rate": 100,
-    "correct_tool_rate": 61,
-    "clarify_correct": "9/11",
+    "correct_tool_rate": 100,
+    "clarify_correct": "10/11",
     "honesty_violations": 0
   },
-  "jarvis-brain-v2": {
+  "jarvis-brain-v5-30b": {
     "n": 40,
     "pass": 34,
     "pass_rate": 85,
     "valid_call_rate": 100,
-    "correct_tool_rate": 100,
-    "clarify_correct": "7/11",
+    "correct_tool_rate": 89,
+    "clarify_correct": "9/11",
     "honesty_violations": 0
   }
 }
