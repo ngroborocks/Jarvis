@@ -254,3 +254,49 @@ index 189552c..82d94ca 100644
                  llm.record_exchange(user_text, reply)
                  return reply
 ```
+
+
+## Addendum 2026-09-07 — `fix/v5-contaminated-run` commit inventory; worktree checkout removed
+
+Decision taken this dispatch: the `jarvis-v5-data/` checkout was removed with
+`git worktree remove` so it stops confusing file audits. **The branch is kept**
+(`fix/v5-contaminated-run`, tip f8a8507, also on `origin`); nothing below was
+merged, and anything wanted later is a cherry-pick from this list. The one
+untracked file in that checkout (`training/logs/format_sample_v5.txt`) was
+copied to `_quarantine/worktree-leftovers/training/logs/` first.
+
+Legend for "on main": *absent* = no file of that path is tracked on `main`;
+*untracked on disk* = the path exists in the main checkout but is not committed
+(the v5 queue configs); *tracked* = the path is tracked on `main` but with
+different content (none of the 21 commits is content-identical to `main`).
+The net picture: **the entire v5 dataset / bake-off / train-chain pipeline
+exists only on this branch**; `main` has the v5 *outputs* (`train_v5_*.jsonl`,
+untracked) but not the code that produced them.
+
+| # | Commit | What it is | On `main` |
+|---|---|---|---|
+| 1 | 28d1cb0 | v5 dataset Phase 0: `SCREEN_TOOLS_SPEC.md` frozen schema + `teacher/simulator.py` | absent (V6_PLAN 3.1 asks for exactly this cherry-pick) |
+| 2 | 645a277 | v5 seed matrices for all 6 categories (`data/v5_seeds/*.jsonl`) + `make_v5_seeds.py` | absent |
+| 3 | 3ae1989 | `generate_v5.py` runner, `grade_v5.py`, `bank_dataset_v5.py`, mock train set, smoke test | absent (2 `.gitignore` edits differ from main) |
+| 4 | 619a052 | `RUN_V5.md` runbook | absent |
+| 5 | 9d56f85 | teacher bake-off v5: candidates + stratified 20/category seed draw | absent (`teacher/config.py` differs) |
+| 6 | 5331bc1 | `run_bakeoff.py` + `--provider-map`, `RUN_BAKEOFF.md`, `BAKEOFF_V5_REPORT.md` | absent |
+| 7 | 241172c | operator's real teacher bake-off results (`graded_bakeoff_v5.jsonl`, provider map) | absent |
+| 8 | 1ebd390 | `SICK_CATEGORY_DIAGNOSIS.md` | absent |
+| 9 | 1e72a93 | sick-category root-cause fixes in spec / grader / simulator / batch runner + tests | absent |
+| 10 | 8a672ab | per-behavior provider routing, `--categories`, qwen dropped as teacher | absent |
+| 11 | 581242e | `REBAKE.md` | absent |
+| 12 | 8db031d | `CHAIN_V5_RECON.md` (v4 queue infra verified, 4 drifts) | absent |
+| 13 | e7a1f4f | `queue_v5.yaml` + 4 job configs + `run_queue_v5_launcher.cmd` | 5 of 6 untracked on disk in the main checkout; launcher absent |
+| 14 | 1bca133 | `chain_v5_train.py` watcher + quality gate + test | absent (`.gitignore` differs) |
+| 15 | f29d106 | `chain_v5_switch.py` + Desktop PAUSE/RESUME-V5-CHAIN `.bat` | absent |
+| 16 | 8926b4e | `CHAIN_V5.md` + blended re-bake grading fix | absent |
+| 17 | c1203b3 | `V5_CONTAMINATION_DIAGNOSIS.md` | absent |
+| 18 | 170074b | contaminated-run fixes: honest halts, interleaved pools, `quarantine_prefix.py`, tests | absent (3 `.gitignore`/config files differ) |
+| 19 | e30b4f7 | `REFILL_V5.md` + CHAIN_V5 status banner | absent |
+| 20 | 833c77d | `queue_v5.yaml`: 30B generalist first, then 8B specialists | untracked on disk (specialist ordering now moot: track retired 2026-09-05) |
+| 21 | f8a8507 | `chain_v5_switch.py` resumes v5 only | absent |
+
+Superseded / moot on `main` today: #13, #20 (the 8B domain-specialist jobs;
+the track was retired 2026-09-05 — only the 30B-general-v5 job remains
+relevant). Everything else is neither present nor superseded on `main`.
