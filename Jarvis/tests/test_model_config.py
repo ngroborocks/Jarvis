@@ -66,6 +66,19 @@ def test_router_stub_off_and_not_trained():
     print("ok  1B router stub available on device 1 but DISABLED (no training)")
 
 
+def test_micro_tier_off_and_unwired():
+    # qwen3:1.7b micro-tier candidate: registered, experimental, OFF by default,
+    # and never the main brain. Nothing in the app reads MICRO_TIER.
+    assert mc.MICRO_TIER.enabled is False, "micro tier must be OFF by default"
+    assert mc.MICRO_TIER.kind == "micro"
+    assert mc.MICRO_TIER.model == "qwen3:1.7b"
+    assert mc.MICRO_TIER.model != mc.MAIN_BRAIN.model
+    assert mc.MODEL_ID == mc.MAIN_BRAIN.model            # provenance unaffected
+    s = mc.summary()["micro_tier"]
+    assert s["enabled"] is False and s["experimental"] is True
+    print("ok  qwen3:1.7b micro tier registered, experimental, DISABLED, unwired")
+
+
 def test_single_edit_swap_via_env():
     # Swapping the main model is one change (here via the env the block reads).
     os.environ["OLLAMA_MODEL"] = "qwen2.5:32b-instruct-q4_K_M"
@@ -93,6 +106,7 @@ _TESTS = [
     test_vram_cap_leaves_headroom,
     test_support_models_on_device_1,
     test_router_stub_off_and_not_trained,
+    test_micro_tier_off_and_unwired,
     test_single_edit_swap_via_env,
     test_summary_shape,
 ]

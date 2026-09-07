@@ -72,7 +72,7 @@ class ModelSpec:
 class SupportSpec:
     """A support model pinned to the support card (device 1)."""
     model: str
-    kind: str                       # "whisper" | "tts" | "ollama-embed" | "router"
+    kind: str                       # "whisper" | "tts" | "ollama-embed" | "router" | "micro"
     cuda_device: int
     device_env: str = ""            # env var the existing code reads for placement
     enabled: bool = True
@@ -117,6 +117,18 @@ ROUTER_STUB = SupportSpec(
     enabled=os.getenv("JARVIS_ROUTER_STUB", "0").strip().lower()
     in ("1", "on", "true", "yes"))
 
+# EXPERIMENTAL micro-tier candidate (registered 2026-09-07): qwen3:1.7b, Ollama
+# digest 8f68893c685c, 1.4 GB Q4_K_M, tools + thinking. A bake-off candidate for
+# the smallest-model-that-can-route question (training/eval/run_eval.py); it is
+# NOT wired into live routing anywhere — nothing reads MICRO_TIER except
+# summary() and the tests. Flip JARVIS_MICRO_TIER=1 only to expose it to a
+# future experiment; default OFF keeps today's behaviour byte-for-byte.
+MICRO_TIER = SupportSpec(
+    model=os.getenv("JARVIS_MICRO_MODEL", "qwen3:1.7b"),
+    kind="micro", cuda_device=1, device_env="JARVIS_MICRO_DEVICE",
+    enabled=os.getenv("JARVIS_MICRO_TIER", "0").strip().lower()
+    in ("1", "on", "true", "yes"))
+
 # The model id stamped into every dispatch_log record (training-data provenance).
 MODEL_ID = MAIN_BRAIN.model
 
@@ -140,4 +152,8 @@ def summary() -> dict:
         "router_stub": {"model": ROUTER_STUB.model,
                         "cuda_device": ROUTER_STUB.cuda_device,
                         "enabled": ROUTER_STUB.enabled},
+        "micro_tier": {"model": MICRO_TIER.model,
+                       "cuda_device": MICRO_TIER.cuda_device,
+                       "enabled": MICRO_TIER.enabled,
+                       "experimental": True},
     }
