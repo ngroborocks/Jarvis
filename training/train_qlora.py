@@ -173,6 +173,11 @@ def run(cfg: Config, *, resume: str | None = None,
         logging_steps=tcfg.get("logging_steps", 1),
         save_steps=tcfg.get("save_steps", 20),
         save_strategy="steps",
+        # Rotate old checkpoints. Without this the config's save_total_limit was
+        # silently ignored and checkpoints accumulated (7.2GB each on the 30B),
+        # filling the disk mid-serialize and leaving a weightless stub dir that
+        # then broke `--resume auto`. Default 2 = last + previous.
+        save_total_limit=tcfg.get("save_total_limit", 2),
         optim=tcfg.get("optim", "adamw_8bit"),
         lr_scheduler_type=tcfg.get("lr_scheduler_type", "linear"),
         weight_decay=float(tcfg.get("weight_decay", 0.01)),
