@@ -111,3 +111,44 @@ utterance ──▶ keyword fast path? ──▶ (handled, research never sees i
   fall-through, flag-off subprocess proof
 
 Run: `python -m tests.test_skillresearch_trigger` (etc.) from `Jarvis/`.
+
+## 2026-09-07 addendum — tool-gap logging + teach mode (landed on main, flag-off)
+
+- `skillresearch/toolgap.py`: `log_gap()` appends a `tool_gap` JSON line to
+  `<vault>/traces/tool_gaps.jsonl` (timestamp, raw request, normalized form,
+  reason, nearest existing skills/tools by embedding distance — sentence-
+  transformers, else Ollama `nomic-embed-text`, else difflib). Emitted from
+  `hook.attempt()` at the `no_valid_plan` reject: cache miss AND the schema-
+  validated planner found no registered tool that covers it. **Log only.**
+- `skillresearch/teach.py`: `JARVIS_TEACH_MODE` (default OFF). `parse()` matches
+  "learn how to / teach yourself to / figure out how to <goal>"; `handle()` calls
+  `hook.attempt(goal, ctx={"source": "teach"}, force=True)`. `force` skips the
+  covered / question / vague short-circuits only.
+- The skillcache + skillresearch packages themselves were brought onto `main`
+  from `feat/skill-research` WITHOUT the `brain/agent.py` hook sites (protected).
+  Tests that exercise those hook sites (`test_skillcache_agent.py`,
+  `test_skillresearch_agent.py`) stayed on the branch.
+
+### Hook-site change still needed in `brain/agent.py` (protected — not made)
+
+Next to the existing `_SKILLRESEARCH_ON` gate (itself only on the branch), add:
+
+```python
+_TEACH_ON = _os.getenv("JARVIS_TEACH_MODE", "0").strip().lower() in ("1", "on", "true", "yes")
+...
+        # in respond(), BEFORE the skillcache lookup (HOOK SITE (a)):
+        if _SKILLCACHE_ON and _SKILLRESEARCH_ON and _TEACH_ON:
+            try:
+                from skillresearch import teach as _teach
+                _t = _teach.handle(user_text)
+                if _t and _t.get("ask"):
+                    llm.record_exchange(user_text, _t["ask"])
+                    return _t["ask"]
+                if _t and _t.get("calls"):
+                    _sc_calls, _sr_ctx = _t["calls"], _t.get("ctx")
+            except Exception as _te:
+                print(f"[agent] teach mode skipped ({type(_te).__name__})")
+```
+
+The skillcache/skillresearch HOOK SITE (a)/(b) blocks from `feat/skill-research`
+are the prerequisite; they are not on `main` either.
