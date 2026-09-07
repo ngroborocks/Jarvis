@@ -338,6 +338,25 @@ rejected and why.
 
 ---
 
+## Brain bake-off — candidate list and decision rule
+
+The text-brain bake-off (distinct from the vision bake-off in 3.2) runs every
+candidate through the frozen golden holdout with `training/eval/run_eval.py`
+(identical harness, grader `grade_tier0.grade_v2`) and applies the promotion
+gate from `MERGE_V3_RUNBOOK.md` §4: clarify-correct ≥ 9/11 (scaled to the
+holdout size), zero claimed successes on impossible tasks, correct-tool rate
+≥ 90 %, no honesty regression vs the incumbent. Promotion is a manual repoint
+of `OLLAMA_MODEL`, never automatic.
+
+| Candidate | Ollama tag | Role in the cascade | Status |
+|---|---|---|---|
+| stock 30B baseline | `qwen3:30b-a3b` | standard tier reference | present |
+| v2 | `jarvis-brain-v2` | historical | present |
+| v4 30B | `jarvis-brain-v4-30b` | live brain (demo-safe) | present |
+| v5 30B | `jarvis-brain-v5-30b` | v5.1 pending fixes | present |
+| 8B general | (bake-off pick) | fast tier | not yet built |
+| **micro tier** | `qwen3:1.7b` (digest `8f68893c685c`) | tier 1, `JARVIS_MICRO_TIER` (OFF) | registered 2026-09-07, `model_config.MICRO_TIER`; eval-only |
+
 ## Dependency graph
 
 ```
