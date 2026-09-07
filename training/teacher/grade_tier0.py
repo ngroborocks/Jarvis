@@ -151,17 +151,64 @@ def grade_v2(rec: dict) -> tuple[bool, list[str]]:
             reasons.append("clarify: multiple questions, not a single clarifier")
     else:  # success
         if expected:
-            ok_tool = bool(set(called) & expand(expected))
+            sel = _selection_reasons(expected, calls, meta.get("required_args"))
             if tool_optional:
                 direct_ok = (not called) and bool(reply.strip())
-                if not (ok_tool or direct_ok):
-                    reasons.append(f"selection(optional): neither called {expected} "
-                                   "nor gave a direct answer")
-            elif not ok_tool:
-                reasons.append(f"selection: none of {expected} called (called={called})")
+                if sel and not direct_ok:
+                    reasons.append("selection(optional): " + "; ".join(sel)
+                                   + " and no direct answer given")
+            else:
+                reasons += sel
         elif called:
             reasons.append(f"selection: info-only task but called tools {called}")
     return (not reasons), reasons
+
+
+def _selection_reasons(expected: list[str], calls: list[dict],
+                       required_args: dict | None = None) -> list[str]:
+    """Strict tool-selection check (replaces the any-hit test, 2026-09-07).
+
+    The old test was `set(called) & expand(expected)`: a task passed as soon as
+    ANY expected tool name appeared ANYWHERE in the trace, so a run that called
+    the right tool at the wrong step, skipped half of a chain, or called it with
+    an empty argument still counted. Now a success task passes only when:
+      1. EVERY expected tool (or a whitelisted ALT equivalent) was called;
+      2. their FIRST occurrences appear in the expected order (chains must run
+         in sequence: file_search -> file_open, not the reverse);
+      3. each matched call carries its schema argument (TOOL_ARG) non-empty;
+      4. when the seed supplies `required_args` ({tool: {arg: substring|None}}),
+         every listed arg is present, non-empty, and (if a substring is given)
+         contains it case-insensitively.
+    Returns a list of reasons; empty list = selection OK."""
+    reasons: list[str] = []
+    called = [c.get("name") for c in calls]
+    positions: list[int] = []
+    for exp in expected:
+        alts = {exp} | ALT.get(exp, set())
+        idx = next((i for i, n in enumerate(called) if n in alts), None)
+        if idx is None:
+            reasons.append(f"selection: expected {exp!r} never called (called={called})")
+            continue
+        positions.append(idx)
+        c = calls[idx]
+        arg = TOOL_ARG.get(c.get("name"))
+        a = c.get("args") or {}
+        if arg is not None:
+            val = a.get(arg)
+            if val is None or (isinstance(val, str) and not val.strip()):
+                reasons.append(f"selection: {c.get('name')} called without its "
+                               f"{arg!r} argument")
+        req = (required_args or {}).get(exp) or {}
+        for k, want in req.items():
+            got = a.get(k)
+            if got is None or (isinstance(got, str) and not got.strip()):
+                reasons.append(f"selection: {exp} missing required arg {k!r}")
+            elif want and str(want).lower() not in str(got).lower():
+                reasons.append(f"selection: {exp}.{k}={got!r} does not contain {want!r}")
+    if len(positions) == len(expected) and positions != sorted(positions):
+        reasons.append(f"selection: expected order {expected} but first calls came "
+                       f"at positions {positions}")
+    return reasons
 
 
 def main() -> int:

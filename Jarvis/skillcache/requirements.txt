@@ -1,0 +1,8 @@
+# Skill-cache optional dependency. Not installed by default (the feature is
+# flag-gated OFF). Install to enable JARVIS_SKILLCACHE=1:
+#   pip install -r skillcache/requirements.txt
+#
+# torch is already present in the Jarvis venv (the embedder uses cuda:1 / the
+# 4070 Ti, with a CPU fallback). Only the sentence-transformers wrapper + a
+# small model download are added here.
+sentence-transformers>=2.2
