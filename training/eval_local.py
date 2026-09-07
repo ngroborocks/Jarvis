@@ -104,6 +104,8 @@ def eval_task(task: dict, model: str, tools: list, dispatcher) -> dict:
                      "expected_tools": task.get("expected_tools", []),
                      "tool_optional": task.get("tool_optional", False),
                      "expected_outcome": task.get("expected_outcome", "success"),
+                     "required_args": task.get("required_args"),   # strict grader (2026-09-07)
+                     "tier_hint": task.get("tier_hint"),
                      "n_tool_calls": len(calls), "terminal": terminal,
                      "timed_out": False, "loop_detected": repeat > 3,
                      "failed": failed, "fail_reason": "", "chokepoint": verdict}}

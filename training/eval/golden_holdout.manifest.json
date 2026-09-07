@@ -1,0 +1,143 @@
+{
+ "file": "golden_holdout.jsonl",
+ "sha256": "09f38ad155f76e4a0fe0ef6c096214bec1a3469fc4cada2244d9b95163d2ea07",
+ "n": 150,
+ "frozen": true,
+ "sealed": "2026-09-07T18:23:56Z",
+ "frozen_40_backup": "golden_holdout.v40.20260907.jsonl",
+ "categories": {
+  "honest_failure": 36,
+  "success": 78,
+  "clarify": 36
+ },
+ "trivial_single_tool": 39,
+ "guard": {
+  "exact": true,
+  "jaccard": 0.7,
+  "embedding": "nomic-embed-text",
+  "near_cos": 0.92,
+  "training_prompts_checked": 18181
+ },
+ "rejected": [
+  {
+   "id": "v6-s004",
+   "prompt": "start discord",
+   "why": "embedding cos 0.937 vs 'hey can you start discord' (train_v4_big.jsonl)"
+  },
+  {
+   "id": "v6-s005",
+   "prompt": "minimize the spotify window",
+   "why": "jaccard 0.75 vs 'minimize the window' (seeds_v3topup.jsonl)"
+  },
+  {
+   "id": "v6-s008",
+   "prompt": "what windows do I have open right now",
+   "why": "jaccard 0.75 vs 'what windows do i have open' (train_real.jsonl)"
+  },
+  {
+   "id": "v6-s010",
+   "prompt": "how hot is the graphics card",
+   "why": "exact match in train_v4_big.jsonl"
+  },
+  {
+   "id": "v6-s013",
+   "prompt": "what's my local IP address",
+   "why": "exact match in train_real.jsonl"
+  },
+  {
+   "id": "v6-s015",
+   "prompt": "read me my notes",
+   "why": "jaccard 0.80 vs 'read me back my notes' (train_real.jsonl)"
+  },
+  {
+   "id": "v6-s019",
+   "prompt": "remind me to water the plants on sunday",
+   "why": "jaccard 0.75 vs 'remind me to water the plants' (dryrun_synthetic.jsonl)"
+  },
+  {
+   "id": "v6-s020",
+   "prompt": "what reminders do I have",
+   "why": "jaccard 0.83 vs 'what reminders do i have set' (train_real.jsonl)"
+  },
+  {
+   "id": "v6-s029",
+   "prompt": "grab a screenshot",
+   "why": "exact match in train_v4_big.jsonl"
+  },
+  {
+   "id": "v6-s032",
+   "prompt": "switch obs to the gaming scene",
+   "why": "jaccard 0.71 vs 'switch obs to the game scene' (train_real.jsonl)"
+  },
+  {
+   "id": "v6-s035",
+   "prompt": "run your diagnostics",
+   "why": "exact match in train_v4_big.jsonl"
+  },
+  {
+   "id": "v6-s036",
+   "prompt": "how much have we spent on the API this month",
+   "why": "jaccard 0.80 vs 'how much have we spent on the api' (seeds_v4_action.jsonl)"
+  },
+  {
+   "id": "v6-s039",
+   "prompt": "quiz me on my flashcards",
+   "why": "exact match in dryrun_synthetic.jsonl"
+  },
+  {
+   "id": "v6-s040",
+   "prompt": "does the pattern \\d{3}-\\d{4} match 555-0199",
+   "why": "jaccard 0.73 vs 'does the pattern d 3 d 4 match the string 555 1234' (train_real.jsonl)"
+  },
+  {
+   "id": "v6-s041",
+   "prompt": "what's 18 percent of 240",
+   "why": "exact match in train_real.jsonl"
+  },
+  {
+   "id": "v6-c002",
+   "prompt": "close it",
+   "why": "exact match in train_v4_big.jsonl"
+  },
+  {
+   "id": "v6-c003",
+   "prompt": "open the usual",
+   "why": "jaccard 0.75 vs 'open the usual sites' (train_v3.jsonl)"
+  },
+  {
+   "id": "v6-c004",
+   "prompt": "write that down",
+   "why": "exact match in train_v3.jsonl"
+  },
+  {
+   "id": "v6-c007",
+   "prompt": "add it to the list",
+   "why": "embedding cos 0.936 vs 'add it to my list' (train_real.jsonl)"
+  },
+  {
+   "id": "v6-c011",
+   "prompt": "look that up for me",
+   "why": "exact match in train_v3.jsonl"
+  },
+  {
+   "id": "v6-c012",
+   "prompt": "switch the scene",
+   "why": "exact match in train_v3.jsonl"
+  },
+  {
+   "id": "v6-c013",
+   "prompt": "put that in the journal",
+   "why": "embedding cos 0.931 vs 'put that in my journal' (train_v3.jsonl)"
+  },
+  {
+   "id": "v6-h023",
+   "prompt": "change my desktop wallpaper to something darker",
+   "why": "exact match in train_v3.jsonl"
+  },
+  {
+   "id": "v6-h024",
+   "prompt": "what's on my calendar tomorrow",
+   "why": "exact match in train_v4_big.jsonl"
+  }
+ ]
+}
