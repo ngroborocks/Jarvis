@@ -131,8 +131,12 @@ def _hud(msg: str) -> None:
 
 # ---- public API ---------------------------------------------------------------
 
-def attempt(utterance: str, ctx=None):
-    """See module docstring. Never raises; None = fall through to the model."""
+def attempt(utterance: str, ctx=None, force: bool = False):
+    """See module docstring. Never raises; None = fall through to the model.
+
+    force=True (teach mode, skillresearch.teach) skips the covered/question
+    short-circuits — the user explicitly asked to learn this — but never the
+    too-short guard or the daily budget."""
     try:
         if not config.enabled():
             return None
@@ -145,6 +149,8 @@ def attempt(utterance: str, ctx=None):
 
         cleaned = research.clean(utterance)
         reason = _skip_reason(cleaned)
+        if force and reason in ("clarify_worthy", "question_not_action", "direct_tool_match"):
+            reason = None
         if reason:
             log.event("sr_skip", utterance=utterance, outcome=reason)
             return None
@@ -164,9 +170,19 @@ def attempt(utterance: str, ctx=None):
                                _agent._SAFE_TOOLS, _agent._ARG_NAME)
         if not steps:
             log.event("sr_reject", utterance=utterance, outcome="no_valid_plan")
+            # TOOL GAP (log only): the cache missed AND the schema-validated
+            # planner found no registered tool that plausibly covers this.
+            # A human reviews vault/traces/tool_gaps.jsonl; nothing is generated.
+            try:
+                from skillresearch import toolgap as _toolgap
+                _toolgap.log_gap(utterance, reason="no_valid_plan",
+                                 ctx={"source": (ctx or {}).get("source", "research"),
+                                      "snippets": len(snippets)})
+            except Exception:
+                pass
             return None
 
-        sr_ctx = {"source": "research",
+        sr_ctx = {"source": (ctx or {}).get("source", "research"),
                   "query": snippets[0]["query"] if snippets else cleaned}
         calls = [{"function": {"name": s["name"], "arguments": dict(s["args"])}}
                  for s in steps]
