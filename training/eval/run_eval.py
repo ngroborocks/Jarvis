@@ -14,6 +14,13 @@ eval_results.json — the attention-only-merge run — is preserved untouched).
                               jarvis-brain-v2:results_v2_r2.jsonl \
                               jarvis-brain-v3:results_v3.jsonl \
                      --out eval_results_v3run.json
+
+Candidate rows for the promotion-gate bake-off (add as model:results pairs):
+  qwen3:30b-a3b (stock baseline) . jarvis-brain-v2 . jarvis-brain-v4-30b .
+  jarvis-brain-v4-8b-domain{A,B,C} . jarvis-brain-v5-30b .
+  qwen3:1.7b:results_micro_1p7b.jsonl   # EXPERIMENTAL micro tier, registered
+                                         # 2026-09-07 (model_config.MICRO_TIER);
+                                         # eval-only, never the live brain.
 """
 from __future__ import annotations
 
