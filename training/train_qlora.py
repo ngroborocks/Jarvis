@@ -149,6 +149,27 @@ def run(cfg: Config, *, resume: str | None = None,
         random_state=tcfg.get("seed", 3407),
     )
 
+    # Optional: initialise the fresh LoRA from a banked adapter so a SHORT run
+    # continues training an existing brain (v5.1 targeted retrain, 2026-09-07)
+    # instead of starting a new adapter from random init. Same recipe required
+    # (r/alpha/targets); every tensor must map or we abort — an unattended run
+    # must never silently train a random-init adapter under a "retrain" name.
+    init_adapter = cfg.get("init_adapter")
+    if init_adapter and resume_dir is None:
+        from safetensors.torch import load_file
+        from peft import set_peft_model_state_dict
+        ap = _resolve(init_adapter)
+        ap = ap / "adapter_model.safetensors" if ap.is_dir() else ap
+        sd = load_file(str(ap))
+        res = set_peft_model_state_dict(model, sd)
+        unexpected = list(getattr(res, "unexpected_keys", []) or [])
+        n_model = sum(1 for k, _ in model.named_parameters() if "lora_" in k)
+        if unexpected or len(sd) != n_model:
+            raise RuntimeError(
+                f"init_adapter key mismatch: file has {len(sd)} tensors, model has "
+                f"{n_model} lora params, unexpected={unexpected[:5]}")
+        print(f"[train] LoRA initialised from {ap} ({len(sd)} tensors matched)")
+
     # Dataset — already rendered to a `text` field with the no_think template.
     ds_path = _resolve(cfg["dataset"])
     if not ds_path.is_file():

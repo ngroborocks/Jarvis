@@ -1,0 +1,23 @@
+# TRAINING QUEUE v5.1 — one job: the b3-0092 targeted retrain of the 30B v5
+# adapter (see configs/queue_30b_general_v5_1_targeted.yaml). Separate state
+# file so the completed v5 queue stays readable. Launch ONLY via
+#   python run_train_queue.py --queue configs/queue_v5_1_targeted.yaml
+# (the Desktop .bat is wired to the v4 queue).
+queue:
+  - name: 30b-general-v5.1-targeted
+    config: configs/queue_30b_general_v5_1_targeted.yaml
+    dataset: data/train_v5_1_targeted.jsonl
+    est_min_per_step: 0.62
+    min_disk_free_gb: 80
+
+preflight:
+  gpu_name_contains: "5090"
+  min_disk_free_gb: 60
+  arm_disk_guard: true
+  disk_guard_floor_gb: 20
+
+adapter_bank: 'C:\Users\NEILG\Desktop\jarvis_adapter_bank'
+state_file: queue_state_v5_1.json
+retries_per_job: 1
+cooldown_min_between_jobs: 0
+power_limit_watts: 400
