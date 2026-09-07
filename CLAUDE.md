@@ -84,8 +84,8 @@ the boss/operator. Both names kept; confirm whether these are the same person
 - **No live self-authored tools.** The live brain never writes or loads its own
   tool code at runtime. Tool gaps are detected, logged, and batch-authored by a
   Claude Code agent as flagged-off PRs (see *Skills*).
-- **Domain-specialist track retired.** The `domainA/B/C-v5` 8B specialists are
-  not relaunched; the 8B-vs-30B question is answered by the bake-off's
+- **Domain-specialist track retired (2026-09-05).** The `domainA/B/C-v5` 8B
+  specialists are not relaunched; the 8B-vs-30B question is answered by the bake-off's
   8B-general candidate (see *Brain training*).
 
 ## Architecture
@@ -97,12 +97,9 @@ router, agent dispatch.
 ### Architecture invariants
 
 - Routing: fast lane (local qwen3) first; smart-lane escalation only on explicit
-  search/escalation triggers — never silent.
-  <!-- CONFLICT: the v6 cascade below auto-escalates one tier (up to the cloud
-  tier) whenever the honesty chokepoint fails, with no explicit user trigger.
-  DECISIONS.md D1 also rejects "silent auto-escalation". Both kept: either the
-  cascade's cloud step must stay behind an explicit trigger / confirm, or this
-  invariant is being relaxed to "never silent AND never unlogged". Decide. -->
+  search/escalation triggers — never silent. The cascade's automatic
+  escalation-on-failure runs across the local tiers only; the cloud tier is
+  never entered automatically (see *Router / cascade*).
 - Brain calls default `/no_think`; thinking is an explicit per-request escalation
   for planner/complex turns [VERIFY-IN-REPO: baseline may still be thinking-on].
 - Honesty chokepoint is non-negotiable: `outcome` derives from real tool results,
@@ -126,9 +123,12 @@ router, agent dispatch.
   2. fast tier — 8B, the bake-off pick (pending);
   3. standard tier — 30B, the current brain;
   4. cloud tier — OpenRouter (Kimi K3 / GLM / DeepSeek) or the Claude smart lane.
-- **Escalation-on-failure is the safety backstop:** an honesty-chokepoint failure
-  at any tier auto-escalates one tier and retries. (See the CONFLICT note on the
-  routing invariant above for how this squares with explicit-only escalation.)
+- **Escalation-on-failure is the safety backstop — local tiers only:** an
+  honesty-chokepoint failure at tiers 0–2 auto-escalates one tier and retries
+  (cache → micro → 8B → 30B). The chain stops at the 30B standard tier.
+  Escalation to the cloud tier is never automatic: it always requires an
+  explicit trigger or a confirm gate, which keeps the "never silent" routing
+  invariant and DECISIONS.md D1 intact.
 - **Training data for the router** is the Phase-0 decision-trace logging: the
   per-stage `because` fields (`dispatch/dtrace`, hooks H5–H7) are the collector.
 - **Status:** design decided; skill-cache and micro-tier registration built;
@@ -277,19 +277,17 @@ README.md   CLAUDE.md
 - Feature flags via env: `JARVIS_PLANNER`, `JARVIS_COUNCIL`, `JARVIS_MICRO_TIER`
   (all default off).
 
-## Brain training — architecture decision pending (2026-07-15)
+## Brain training
 
-**The experiment to settle (data GATHERED, queue NOT yet built, decision
-deferred to eval):** ONE 30B generalist brain (current: qwen3:30b-a3b,
-swappable) **vs** THREE domain-split 8B specialists + a manager/router.
-Specialists split by **DOMAIN** per `training/data/domain_map.json`:
-A = system/apps/desktop control · B = files/notes/data · C = info/web/meta/comms.
-Each specialist carries its own FULL behavior mix.
-<!-- CONFLICT: the v6 direction (below, and the Decisions list) retires the
-domainA/B/C-v5 specialist track and folds the 8B-vs-30B question into the
-bake-off's 8B-general candidate. The paragraph above describes that experiment
-as still pending. Both kept: if the retirement stands, this paragraph becomes
-history and the heading should drop "decision pending". -->
+**History — the 30B-vs-3×8B experiment (2026-07-15 → retired 2026-09-05):**
+the question was ONE 30B generalist brain (qwen3:30b-a3b, swappable) **vs**
+THREE domain-split 8B specialists + a manager/router, split by **DOMAIN** per
+`training/data/domain_map.json` (A = system/apps/desktop control · B =
+files/notes/data · C = info/web/meta/comms), each specialist carrying its own
+FULL behavior mix. Data was gathered and the v4/v5 specialist queues ran, but
+the track was retired on 2026-09-05: the 8B-vs-30B question is now answered by
+the bake-off's 8B-general candidate (below), not by domain specialists. Do not
+relaunch `domainA/B/C-v5`.
 
 **Hard invariant:** trace CATEGORIES — action / clarify / honest_failure —
 are *behaviors* (act / ask / admit). They are tagged on every trace but must
@@ -300,11 +298,10 @@ that only acts (v2's over-acting bug, institutionalized).
 **Dataset status:** the v4-big banked set (`training/data/train_v4_big.jsonl`
 + per-domain slices `train_v4_domainA/B/C.jsonl`, manifest with sha256s,
 backup in `Desktop\jarvis_dataset_bank\`) carries BOTH tags on every trace,
-so either architecture can be trained from the same bank. The training queue
-(30B generalist vs 3×8B specialists) is a SEPARATE future dispatch; it needs:
-base model choices (30B MoE vs qwen3:8b), the per-job data files above, and
-the proven QLoRA recipe (`training/configs/brain_30b_v*.yaml`, RunPod merge
-per `training/MERGE_V3_RUNBOOK.md`).
+so the bank still serves any future base-model choice. The proven QLoRA recipe
+is `training/configs/brain_30b_v*.yaml` with the RunPod merge per
+`training/MERGE_V3_RUNBOOK.md`; the per-domain slices remain banked as data
+but no specialist training queue is planned.
 
 **8B vs 30B — folded into the bake-off (v6 direction):** the `domainA/B/C-v5`
 specialist track is retired — do not relaunch it. The bake-off's 8B-general
