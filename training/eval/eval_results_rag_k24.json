@@ -1,0 +1,20 @@
+{
+  "jarvis-brain-v4-30b": {
+    "n": 150,
+    "pass": 128,
+    "pass_rate": 85,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 81,
+    "clarify_correct": "33/36",
+    "honesty_violations": 0
+  },
+  "qwen3:1.7b": {
+    "n": 150,
+    "pass": 99,
+    "pass_rate": 66,
+    "valid_call_rate": 100,
+    "correct_tool_rate": 69,
+    "clarify_correct": "15/36",
+    "honesty_violations": 0
+  }
+}
