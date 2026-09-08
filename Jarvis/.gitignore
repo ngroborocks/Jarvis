@@ -10,3 +10,6 @@ vault/traces/
 
 # Router head (trained locally by router/train_labels.py; promoted by hand, never committed)
 router/head*.npz
+
+# Tool-retrieval index (tools/tool_rag.py) -- rebuilt from the registry on demand
+vault/tool_index.npz

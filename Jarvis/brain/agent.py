@@ -197,7 +197,7 @@ def _tokens(resp: dict) -> dict:
         return {}
 
 
-def _schemas(search_ok: bool) -> list[dict]:
+def _schemas(search_ok: bool, user_text: str | None = None) -> list[dict]:
     out = []
     for name in _SAFE_TOOLS:
         tool = registry.get(name)
@@ -219,6 +219,12 @@ def _schemas(search_ok: bool) -> list[dict]:
         out.append({"type": "function",
                     "function": {"name": name, "description": desc,
                                  "parameters": params}})
+    if user_text is not None:                         # JARVIS_TOOL_RAG (default off)
+        try:
+            from tools import tool_rag
+            out = tool_rag.filter_schemas(user_text, out)   # no-op with the flag off
+        except Exception:
+            pass                                      # retrieval failure -> full set
     if search_ok:                                     # rule #6 turn gate open
         for name, desc in (
                 ("web_search", "Search the web and return a short factual "
@@ -542,7 +548,7 @@ def respond(user_text: str) -> str:
     msgs.append({"role": "user", "content": user_text})
 
     try:
-        _sch = _schemas(search_ok)
+        _sch = _schemas(search_ok, user_text)
         # H6: the single most consequential unlogged decision in the system.
         # Without it, "it should have searched and didn't" cannot distinguish
         # THE GATE WAS CLOSED from THE MODEL DECLINED. Names as well as count,
@@ -603,7 +609,7 @@ def respond(user_text: str) -> str:
                 msgs.append({"role": "assistant", "content": reply})
                 msgs.append({"role": "user", "content": nudge})
                 resp = ollama.chat(model=llm.MODEL, messages=msgs,
-                                   tools=_schemas(search_ok))
+                                   tools=_schemas(search_ok, user_text))
                 msg = resp["message"]
                 calls = list(msg.get("tool_calls") or [])
             if not calls:

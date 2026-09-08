@@ -48,12 +48,26 @@ def main() -> int:
                     help="model:results_file.jsonl pairs (default: the v2-run pair)")
     ap.add_argument("--out", default="eval_results_fullmerge.json",
                     help="aggregate metrics filename (under training/eval/)")
+    ap.add_argument("--tool-rag", action="store_true",
+                    help="offer each task only the tools tools/tool_rag.py retrieves "
+                         "for its prompt (+ the core set) instead of all 47")
+    ap.add_argument("--k", type=int, default=None,
+                    help="top-k for --tool-rag (default: tool_rag.k_default())")
     args = ap.parse_args()
     global MODELS
     if args.models:
         MODELS = [tuple(m.rsplit(":", 1)) for m in args.models]
     registry, honesty = harness.load_registry()
     tools = harness.build_tool_schema(registry)
+    rag = None
+    if args.tool_rag:
+        from tools import tool_rag
+        rag = tool_rag
+        idx = tool_rag.get_index()
+        if idx is None:
+            raise SystemExit("[eval] --tool-rag: no embedding available (Ollama nomic-embed-text down?)")
+        print(f"[eval] tool-rag ON: k={args.k or tool_rag.k_default()} core={tool_rag.core()} "
+              f"index={len(idx.names)} tools via {idx.source}", flush=True)
     dispatcher = harness.Dispatcher(registry, honesty)
     tasks = [json.loads(l) for l in open(eval_local.HOLDOUT, encoding="utf-8")
              if l.strip()]
@@ -66,7 +80,21 @@ def main() -> int:
         print(f"[eval] === {model} ===", flush=True)
         recs, grades = [], []
         for i, t in enumerate(tasks, 1):
-            rec = eval_local.eval_task(t, model, tools, dispatcher)
+            task_tools = tools
+            rag_meta = None
+            if rag is not None:
+                task_tools = rag.filter_schemas(t["prompt"], tools, args.k, force=True)
+                offered = [s["function"]["name"] for s in task_tools]
+                exp = t.get("expected_tools") or []
+                hit = [(e in offered) or bool(grade_tier0.ALT.get(e, set()) & set(offered))
+                       for e in exp]
+                rag_meta = {"k": args.k or rag.k_default(), "n_offered": len(offered),
+                            "offered": offered,
+                            "expected_all_offered": all(hit) if exp else None,
+                            "expected_any_offered": any(hit) if exp else None}
+            rec = eval_local.eval_task(t, model, task_tools, dispatcher)
+            if rag_meta is not None:
+                rec["meta"]["rag"] = rag_meta
             passed, reasons = grade_tier0.grade_v2(rec)
             rec["meta"]["grade"] = "PASS" if passed else "FAIL"
             rec["meta"]["grade_reasons"] = reasons
