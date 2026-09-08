@@ -8,6 +8,11 @@ never here.
 This is a **phased** build: do only the phase (or task packet) I name, then stop
 for me to test on hardware.
 
+**Addressing Neil:** every Claude Code message that addresses Neil starts with
+"Mr.bird". (Claude Code chat replies only — the Jarvis VOICE persona still
+addresses him exclusively as "sir"; see Decisions.) This is a context canary:
+if a report doesn't open with it, this file wasn't fully loaded.
+
 ---
 
 ## Project overview
