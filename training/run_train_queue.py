@@ -132,16 +132,81 @@ def evict_ollama() -> str:
         return f"(ollama evict skipped: {e})"
 
 
-def preflight(job_name: str, cfg: dict) -> tuple[bool, str]:
+def disk_guard_alive() -> list[int]:
+    """PIDs of any running disk_guard.py. Reuses disk_guard's own process
+    lookup so there is one source of truth for 'is the floor guard up'."""
+    try:
+        import disk_guard
+        return disk_guard.find_pids("disk_guard.py")
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def arm_disk_guard(floor_gb: float) -> str:
+    """Start disk_guard.py detached if it is not already up. Idempotent and
+    never fatal — a missing guard degrades to 'unguarded', it does not block
+    training. Mirrors resume_training.py's arming so both paths behave alike.
+
+    Nothing in the v5 launch path armed the guard before this: only the v4
+    RESUME-TRAINING.bat did, so a 34 h unattended 30B could run with no floor.
+    """
+    alive = disk_guard_alive()
+    if alive:
+        return f"disk_guard already armed (pid {alive[0]}, floor {floor_gb}GB)"
+    script = HERE / "disk_guard.py"
+    if not script.is_file():
+        return f"disk_guard NOT armed: {script} missing"
+    try:
+        flags = 0
+        if os.name == "nt":
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED
+        subprocess.Popen(
+            [sys.executable, str(script), "--floor-gb", str(floor_gb)],
+            cwd=str(HERE), creationflags=flags, close_fds=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"disk_guard armed detached (floor {floor_gb}GB)"
+    except Exception as e:  # noqa: BLE001
+        return f"disk_guard NOT armed ({e})"
+
+
+def preflight(job_name: str, cfg: dict, job: dict | None = None,
+              *, arm_guard: bool = True) -> tuple[bool, str]:
+    """Hard-stop gate run immediately before each job.
+
+    `job` is the queue entry, so one job can raise its own disk floor above the
+    queue-wide one via `min_disk_free_gb`. The floor is only ever RAISED, never
+    lowered — a per-job value below the queue floor is ignored, so a typo in one
+    entry cannot weaken the gate.
+    """
     pf = cfg.get("preflight", {})
     name_contains = pf.get("gpu_name_contains", "5090")
     min_disk = float(pf.get("min_disk_free_gb", 60))
 
+    floor_src = "queue"
+    if job and job.get("min_disk_free_gb") is not None:
+        job_min = float(job["min_disk_free_gb"])
+        if job_min > min_disk:
+            min_disk, floor_src = job_min, f"job:{job.get('name', job_name)}"
+
     ok_gpu, gpus = gpu_present(name_contains)
     free = _disk_free_gb(HERE)
     ev = evict_ollama()
+
+    guard = ""
+    if pf.get("arm_disk_guard"):
+        guard_floor = float(pf.get("disk_guard_floor_gb", 20))
+        if arm_guard:
+            guard = "; " + arm_disk_guard(guard_floor)
+        else:
+            alive = disk_guard_alive()
+            guard = ("; disk_guard "
+                     + (f"UP (pid {alive[0]})" if alive
+                        else "DOWN — would be armed at run time")
+                     + f", floor {guard_floor}GB")
+
     detail = (f"gpu[{name_contains}]={'OK' if ok_gpu else 'MISSING'} ({gpus}); "
-              f"disk_free={free:.1f}GB (min {min_disk}); {ev}")
+              f"disk_free={free:.1f}GB (min {min_disk} from {floor_src}); {ev}"
+              f"{guard}")
 
     if not ok_gpu:
         return False, f"HARD: GPU '{name_contains}' not present — {detail}"
@@ -153,7 +218,12 @@ def preflight(job_name: str, cfg: dict) -> tuple[bool, str]:
 # --- ETA ---------------------------------------------------------------------
 
 def estimate_steps(job_cfg_path: Path, dataset_path: Path) -> int:
-    """steps ≈ ceil(n_examples * epochs / (batch * grad_accum))."""
+    """steps = ceil(n_examples / (batch * grad_accum)) * epochs.
+
+    The per-epoch ceiling matters: the Trainer floors the dataloader per epoch and
+    multiplies, so ceil(n*epochs/(bs*ga)) is off by one on the v5 30B — it gives
+    3293 where the live run reports max_steps=3294.
+    """
     with open(job_cfg_path, encoding="utf-8") as f:
         jc = yaml.safe_load(f)
     t = jc.get("train", {})
@@ -166,12 +236,49 @@ def estimate_steps(job_cfg_path: Path, dataset_path: Path) -> int:
             n += 1
     if bs * ga == 0:
         return 0
-    return math.ceil(n * epochs / (bs * ga))
+    return int(math.ceil(n / (bs * ga)) * epochs)
+
+
+def job_eta(job: dict, job_cfg_path: Path,
+            dataset_path: Path) -> tuple[float, float, str]:
+    """(total_min, remaining_min, note) for one job.
+
+    Prefers a MEASURED seconds/step from a completed or paused run of this job
+    over the queue's static est_min_per_step. On the v5 30B that is the whole
+    story: est_min_per_step 0.62 (37.2 s/step, measured on v4) against an actual
+    71.8 s/step, i.e. ~34 h advertised versus ~66 h real. It also subtracts the
+    steps already banked in a checkpoint, so a resumed job reports what is left
+    rather than starting the clock over.
+    """
+    total_steps = estimate_steps(job_cfg_path, dataset_path)
+    static_rate = float(job.get("est_min_per_step", 1.0)) * 60.0   # -> s/step
+    rate, src = static_rate, "static est_min_per_step"
+
+    done = 0
+    try:
+        import queue_registry as qr
+        jc = yaml.safe_load(job_cfg_path.read_text(encoding="utf-8")) or {}
+        rd = jc.get("runs_dir")
+        if rd:
+            runs_dir = _resolve(rd)
+            m = qr.measured_sec_per_step(runs_dir)
+            if m:
+                rate, src = m[0], f"measured {m[0]:.1f}s/step ({m[1]})"
+            cks = qr.all_checkpoints(runs_dir)
+            if cks:
+                done = min(cks[-1][0], total_steps)
+    except Exception:  # noqa: BLE001
+        pass
+
+    total_min = round(total_steps * rate / 60.0, 1)
+    remaining_min = round(max(0, total_steps - done) * rate / 60.0, 1)
+    note = src + (f"; {done}/{total_steps} steps already banked" if done else "")
+    return total_min, remaining_min, note
 
 
 def eta_min(job: dict, job_cfg_path: Path, dataset_path: Path) -> float:
-    steps = estimate_steps(job_cfg_path, dataset_path)
-    return round(steps * float(job.get("est_min_per_step", 1.0)), 1)
+    """Remaining minutes — what the operator is actually waiting for."""
+    return job_eta(job, job_cfg_path, dataset_path)[1]
 
 
 # --- state -------------------------------------------------------------------
@@ -304,7 +411,9 @@ def main() -> int:
         lock.write_text(f"{os.getpid()} @ {_now()}", encoding="utf-8")
 
     state = load_state(state_path, jobs)
-    save_state(state_path, state)
+    if not args.dry_run:
+        # A dry run must leave no trace: don't create/rewrite the state file.
+        save_state(state_path, state)
 
     log(f"queue: {[j['name'] for j in jobs]}  cooldown={cooldown}min "
         f"retries/job={retries}  bank={bank_root}")
@@ -323,12 +432,25 @@ def main() -> int:
 
     if args.dry_run:
         log("DRY RUN — validating preflight + plan only")
-        ok, detail = preflight("(dry)", cfg)
+        # arm_guard=False: a dry run must not start a background process.
+        ok, detail = preflight("(dry)", cfg, arm_guard=False)
         log(f"preflight: {'OK' if ok else 'FAIL'} — {detail}")
-        for j in jobs:
+        queue_floor = float(cfg.get("preflight", {}).get("min_disk_free_gb", 60))
+        free_now = _disk_free_gb(HERE)
+        for n, j in enumerate(jobs, 1):
             st = state["jobs"].get(j["name"], {}).get("status")
-            log(f"  job {j['name']}: status={st} eta={etas[j['name']]}min "
-                f"cfg={j['config']} data={j['dataset']}")
+            floor = max(queue_floor, float(j.get("min_disk_free_gb") or 0))
+            flag = "" if free_now >= floor else "  << WOULD HARD-STOP"
+            log(f"  {n}. job {j['name']}: status={st} eta={etas[j['name']]}min "
+                f"cfg={j['config']} data={j['dataset']} "
+                f"disk_floor={floor:g}GB{flag}")
+            try:
+                tot, rem, note = job_eta(j, _resolve(j["config"]),
+                                         _resolve(j["dataset"]))
+                log(f"       ETA basis: {note}; total {tot/60:.1f}h, "
+                    f"remaining {rem/60:.1f}h")
+            except Exception as e:  # noqa: BLE001
+                log(f"       ETA basis unavailable: {e}")
         # resume-detection demonstration
         inprog = [n for n, v in state["jobs"].items()
                   if v.get("status") == "running"]
@@ -349,8 +471,8 @@ def main() -> int:
                 log(f"job {name} already {jstate['status']}, skipping")
                 continue
 
-            # preflight (hard-stop on GPU/disk)
-            ok, detail = preflight(name, cfg)
+            # preflight (hard-stop on GPU/disk; `job` may raise the disk floor)
+            ok, detail = preflight(name, cfg, job)
             log(f"[{name}] preflight: {detail}")
             if not ok:
                 notify.send("Jarvis train queue",

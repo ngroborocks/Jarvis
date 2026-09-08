@@ -8,3 +8,7 @@ reviews:
     - "!**/*.gguf"
     - "!**/*.jsonl"
     - "!**/node_modules/**"
+    - "!training/**"
+    - "!**/*.md"
+    - "!vault/**"
+    - "!**/*.bat"

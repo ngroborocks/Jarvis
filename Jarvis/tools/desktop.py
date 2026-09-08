@@ -256,11 +256,18 @@ def _window_close(title: str) -> str:
     _u32.PostMessageW(hwnd, WM_CLOSE, 0, 0)        # polite close; the app may prompt
     # WM_CLOSE is async and an app can prompt or ignore it — VERIFY the window
     # actually went away before reporting success, else say so honestly.
+    _vsw = _verify_sw()
     deadline = time.time() + _CLOSE_VERIFY_S
     while time.time() < deadline:
         if not _u32.IsWindow(hwnd):
+            _trace_verify("window", f"{real[:60]!r} is gone", True,
+                          "IsWindow(hwnd) went false within the verify window",
+                          ms=_vsw())
             return f"Closed the {t} window, sir."
         time.sleep(0.1)
+    _trace_verify("window", f"{real[:60]!r} is gone", False,
+                  f"handle still live after {_CLOSE_VERIFY_S}s — the app "
+                  f"ignored WM_CLOSE or is prompting", ms=_vsw())
     raise registry.ToolError(f"I couldn't close the {t} window, sir.")
 
 
@@ -314,6 +321,33 @@ def _resolve_app(name: str) -> str | None:
     except Exception:
         pass
     return None
+
+
+def _verify_sw():
+    """Stopwatch for the verify step; a no-op stub when dtrace is unavailable."""
+    try:
+        from dispatch import dtrace
+        return dtrace.stopwatch()
+    except Exception:
+        return lambda: None
+
+
+def _trace_verify(kind, expected, match, because, ms=None) -> None:
+    """Record what a verifier ACTUALLY observed, structurally (H10).
+
+    Phase 0 only OBSERVES — it does not change what these verifiers return or
+    what Jarvis speaks. `match` is tri-state on purpose: True / False /
+    None-means-unverifiable, which is the distinction the existing prose replies
+    already make but that nothing downstream could branch on. Turning this into
+    a real screen_verify(expected) -> {..., match} contract is Phase 4.1 of
+    V6_PLAN.md, deliberately not done here."""
+    try:
+        from dispatch import dtrace
+        dtrace.annotate_step(verified={"kind": kind, "expected": expected,
+                                       "match": match, "because": because,
+                                       "ms": ms})
+    except Exception:
+        pass
 
 
 def _verify_launched(cmd: str):
@@ -418,10 +452,21 @@ def _app_open(name: str) -> str:
     # of whether the target exists, so it is UNVERIFIABLE — say so honestly
     # rather than claiming a confident success.
     if shell_launch:
+        _trace_verify("process", f"{q} launches", None,
+                      "shell `start` always succeeds at the Popen level — "
+                      "unverifiable by construction")
         return f"I tried to open {q}, sir, though I couldn't confirm it opened."
     # Task 3: where verification is available, the success claim depends on it;
     # where it isn't (None), fall back to the honest "we launched a real target".
-    if _verify_launched(cmd) is False:
+    _vsw = _verify_sw()
+    verified = _verify_launched(cmd)
+    _trace_verify("process", f"{q} process appears", verified,
+                  ("psutil saw a matching process" if verified is True else
+                   "psutil saw no matching process within the timeout"
+                   if verified is False else
+                   "verification unavailable or disabled "
+                   "(JARVIS_LAUNCH_VERIFY / psutil missing)"), ms=_vsw())
+    if verified is False:
         return f"I started {q}, sir, but couldn't confirm its window opened."
     return f"Opening {q}, sir."
 

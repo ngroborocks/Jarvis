@@ -89,6 +89,26 @@ def _event(msg: str) -> None:
         pass
 
 
+def _verify_sw():
+    try:
+        from dispatch import dtrace
+        return dtrace.stopwatch()
+    except Exception:
+        return lambda: None
+
+
+def _trace_verify(kind, expected, match, because, observed=None, ms=None) -> None:
+    """Record what the post-action look ACTUALLY observed (H10). Observe-only:
+    nothing about the click's behaviour or spoken reply changes here."""
+    try:
+        from dispatch import dtrace
+        dtrace.annotate_step(verified={"kind": kind, "expected": expected,
+                                       "match": match, "observed": observed,
+                                       "because": because, "ms": ms})
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- locating
 #
 # Grounding protocol (calibrated 2026-06-12 on hardware): qwen2.5vl answers
@@ -277,7 +297,19 @@ def _do_click(target: str, x: int, y: int) -> str:
     u32.mouse_event(0x0002, 0, 0, 0, 0)   # MOUSEEVENTF_LEFTDOWN
     u32.mouse_event(0x0004, 0, 0, 0, 0)   # MOUSEEVENTF_LEFTUP
     _event(f"screen: click {target[:24]} @ ({x},{y})")
+    _vsw = _verify_sw()
     checked = _verify_click(target)
+    # H10 (observe only). `match` is None because _verify_click returns PROSE —
+    # a sentence describing the screen, which nothing can branch on. That is
+    # precisely the gap Phase 4.1 closes by giving it the frozen
+    # screen_verify(expected) -> {expected, observed, match} contract. Recording
+    # it as None here is honest: we verified, and we cannot say whether it passed.
+    _trace_verify("vision", f"click on {target[:60]!r} had an effect", None,
+                  ("VLM described the post-click screen; prose result is not "
+                   "machine-checkable (see V6_PLAN Phase 4.1)" if checked else
+                   "no post-click description available "
+                   "(JARVIS_CLICK_VERIFY off, or the VLM failed)"),
+                  observed=checked or None, ms=_vsw())
     if checked:
         return f"Clicked {target}, sir. {checked}"
     return f"Clicked {target}, sir."

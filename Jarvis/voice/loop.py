@@ -29,10 +29,12 @@ import traceback
 from state import STOP
 from brain import llm
 from voice.stt import listen_for_followup
+from voice import normalize
 from agents import dispatch as agent_dispatch
 from agents import notify
 from routines import engine as routines
 from tools import registry
+from dispatch import dtrace
 from ui import state_bus
 
 # Explicit web-search triggers (rule #6: gated; only these phrases open the gate).
@@ -748,33 +750,152 @@ def _say(speak, recorder, text: str) -> None:
     filter lives: meta-talk/tool-JSON is stripped before TTS (and before the
     HUD shows the text)."""
     from brain import sanitize
+    raw_len = len(text or "")
     text = sanitize.clean_for_speech(text)
     with _speak_lock:
         state_bus.publish(state_bus.SPEAKING, jarvis_text=text)
         recorder.set_microphone(False)
         barge = _start_barge_watch()
+        _sw = dtrace.stopwatch()
         try:
             speak(text)
         finally:
             if barge is not None:
                 barge.set()
             recorder.set_microphone(True)
+            # H12: a reply cut off mid-sentence by barge-in was previously
+            # logged identically to one spoken in full. STOP is what every TTS
+            # playback loop polls, so it is also the interruption signal.
+            dtrace.record(
+                "tts", backend=os.getenv("JARVIS_TTS_BACKEND", "edge"),
+                voice=os.getenv("JARVIS_TTS_VOICE", "en-GB-RyanNeural"),
+                chars=len(text or ""), sanitized=(len(text or "") != raw_len),
+                interrupted=STOP.is_set(), ms=_sw(),
+                because=("interrupted by barge-in (STOP set during playback)"
+                         if STOP.is_set() else "spoken in full"))
 
 
-def _trace_turn(user_text: str, lane: str, reply: str) -> None:
+# Which intent matcher produced each routing variable, and the lane it implies.
+# The variables are all computed EAGERLY in run() before the dispatch chain
+# picks a winner, so "which matchers were considered" costs a dict snapshot
+# rather than the 30-branch refactor it would need if each kept its own `if`.
+# (variable-in-run(), matcher that produced it, lane label)
+_ROUTE_TABLE = (
+    ("datetime_reply", "_datetime_reply", "time"),
+    ("task_text", "_strip_prefix/_TASK_PREFIXES", "task"),
+    ("screen_ctl", "_screen_control_intent", "screen"),
+    ("is_screen_capture", "_SCREEN_CAPTURE_PREFIXES", "screen"),
+    ("is_screen_describe", "_SCREEN_DESCRIBE_PREFIXES", "screen"),
+    ("note_req", "_note_intent", "notes"),
+    ("task_req", "_task_intent", "tasks"),
+    ("weather_req", "_weather_query", "weather"),
+    ("news_req", "_news_query", "news"),
+    ("desktop_req", "_desktop_intent", "desktop"),
+    ("search_query", "_websearch_query", "search"),
+    ("ai_req", "_ai_provider_request", "search"),
+    ("file_req", "_file_op", "files"),
+    ("is_email", "_EMAIL_TRIGGERS", "email"),
+    ("is_email_send", "_EMAIL_SEND_TRIGGERS", "email"),
+    ("is_calendar", "_CALENDAR_TRIGGERS", "calendar"),
+    ("is_briefing", "_BRIEFING_TRIGGERS", "briefing"),
+    ("learn_topic", "_LEARN_PREFIXES", "learning"),
+    ("know_topic", "_KNOW_PREFIXES", "learning"),
+    ("planner_goal", "_planner_goal", "plan"),
+    ("handoff_project", "_handoff_project", "handoff"),
+    ("claude_handoff", "_claude_handoff", "handoff"),
+    ("account_req", "_account_request", "account"),
+    ("type_req", "_TYPE_RE", "inject"),
+    ("is_inbox", "_INBOX_TRIGGERS", "inbox"),
+    ("is_index_refresh", "_INDEX_REFRESH_TRIGGERS", "index"),
+    ("is_tab_close", "_TAB_CLOSE_TRIGGERS", "desktop"),
+    ("is_browser_close", "_BROWSER_CLOSE_TRIGGERS", "desktop"),
+    ("is_jobstatus", "_JOBSTATUS_TRIGGERS", "dispatch"),
+    ("is_day_summary", "_DAY_SUMMARY_TRIGGERS", "summary"),
+    ("routine_reply", "routines.handle", "routine"),
+)
+
+
+def _resolved_stt_model(recorder) -> str | None:
+    """The Whisper model the recorder ACTUALLY loaded, if it will tell us.
+
+    voice/stt.py walks a fallback ladder [requested, medium.en, small.en] so an
+    unknown model or a failed download can't kill boot — but it prints the
+    outcome once and correlates it to nothing. Recording the real value beside
+    the requested one is what makes a silent downgrade visible per turn."""
+    for attr in ("model", "main_model_type", "model_type"):
+        try:
+            val = getattr(recorder, attr, None)
+            if isinstance(val, str) and val:
+                return val
+        except Exception:
+            continue
+    return None
+
+
+def _fired(value) -> bool:
+    """Did this matcher produce a result? Bools are truthy-tested; everything
+    else (match objects, tuples, strings) is None-tested, mirroring how the
+    dispatch chain itself checks them."""
+    return bool(value) if isinstance(value, bool) else value is not None
+
+
+def _record_route(lane: str, loc: dict) -> str:
+    """Record the routing decision and return the human reason string (H4).
+
+    `loc` is run()'s locals() at the point every matcher has been evaluated.
+    Returns the reason so the SAME string can populate smartlane.jsonl's
+    `route_reason`, a field whose name has always promised a reason and which
+    was previously handed the lane label.
+    """
+    winner, considered = None, []
+    try:
+        for var, matcher, implied in _ROUTE_TABLE:
+            if var not in loc:
+                continue
+            if _fired(loc[var]):
+                considered.append(matcher)
+                if winner is None and implied == lane:
+                    winner = matcher
+        brain_lane = loc.get("brain_lane")
+        if winner is None and brain_lane:
+            # agent / chat / rag are not keyword matchers — they are the
+            # fallthrough, which is itself the decision worth recording.
+            winner = f"fallthrough:{brain_lane}"
+        reason = (f"{winner or 'unmatched'} -> lane={lane}"
+                  + (f"; also fired: {', '.join(m for m in considered if m != winner)}"
+                     if len(considered) > 1 else "")
+                  + ("" if considered else "; no keyword matcher fired"))
+        dtrace.record("route", lane=lane, matcher=winner,
+                      considered=considered, because=reason)
+        return reason
+    except Exception:
+        return lane
+
+
+def _trace_turn(user_text: str, lane: str, reply: str,
+                route_reason: str | None = None) -> None:
     """Append one fail-soft, non-blocking trace record for this turn (data
     collection only -> vault/traces/smartlane.jsonl, gitignored). Reads the
     turn's tool calls from the registry trace buffer; outcome is derived from the
-    real tool results, not the reply wording. Never raises into the turn."""
+    real tool results, not the reply wording. Never raises into the turn.
+
+    `route_reason` now carries the actual matcher that fired (see _record_route);
+    it falls back to the lane label only when the reason is unavailable."""
     try:
         from dispatch import trace
         try:
             from dispatch.model_config import MODEL_ID as _model
         except Exception:
             _model = "unknown"
-        trace.append_turn(heard=user_text, lane=lane, route_reason=lane,
-                          model=_model, tool_calls=registry.stop_trace(),
+        calls = registry.stop_trace()
+        trace.append_turn(heard=user_text, lane=lane,
+                          route_reason=route_reason or lane,
+                          model=_model, tool_calls=calls,
                           spoken_reply=reply)
+        # Close the decision-trace row for this turn. outcome is derived from the
+        # REAL tool results (trace.outcome_of), never the reply wording.
+        dtrace.record("reply", text=reply, outcome=trace.outcome_of(calls))
+        dtrace.finish(lane=lane, outcome=trace.outcome_of(calls))
     except Exception as e:
         print(f"[trace] WARNING: {type(e).__name__}: {e}")
 
@@ -877,11 +998,25 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
 
         # Inner loop: one turn + follow-up chain (no wake word needed). Exits when
         # the follow-up window times out (user_text = None) or STOP fires.
+        # prev_turn_id chains follow-ups to the turn they answer, so the
+        # conversation graph is reconstructible (a follow-up turn is
+        # conversationally dependent but was previously indistinguishable).
+        prev_turn_id = None
         while user_text and not STOP.is_set():
             print(f"You: {user_text}")
             # Show the captured utterance and switch the orb to "processing".
             state_bus.publish(state_bus.THINKING, user_text=user_text, jarvis_text="")
             registry.start_trace()        # record this turn's tool calls (data only)
+            # --- decision trace: open the turn (H1/H2) --------------------
+            is_followup = prev_turn_id is not None
+            prev_turn_id = dtrace.begin(followup_of=prev_turn_id)
+            dtrace.record(
+                "stt", raw=user_text, chars=len(user_text or ""),
+                followup=is_followup,
+                because=("follow-up window capture (no wake word required)"
+                         if is_followup else
+                         "wake word + transcription via RealtimeSTT"))
+            dtrace.set_config(stt_model=_resolved_stt_model(recorder))
 
             # --- special commands (no LLM call — rule #1) ---
             # Order: dispatch + reload (explicit), then routines (deterministic,
@@ -896,7 +1031,17 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                     if resolved is not None:
                         print(f"Jarvis: {resolved}")
                         state_bus.event("confirm-gate resolved")
-                        _trace_turn(user_text, "confirm", resolved)
+                        # This turn short-circuits the whole matcher chain, so
+                        # record that as the routing decision rather than
+                        # leaving the stage null.
+                        dtrace.record(
+                            "route", lane="confirm", matcher="confirm.pending",
+                            considered=[],
+                            because="a staged action was pending; the gate "
+                                    "intercepts the next utterance before any "
+                                    "matcher runs")
+                        _trace_turn(user_text, "confirm", resolved,
+                                    "confirm.pending -> lane=confirm")
                         _say(speak, recorder, resolved)
                         if STOP.is_set():
                             break
@@ -910,6 +1055,16 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
                 # All routing matches on route_text (wake phrase stripped);
                 # journaling/memory keep the original user_text.
                 route_text = _WAKE_RE.sub("", user_text.strip())
+                # Post-STT normalization stage (H3). IDENTITY in Phase 0 — it
+                # changes nothing; it reports what each of the four wake-strippers
+                # WOULD do so their disagreement is visible per turn instead of
+                # being folded into four silent behaviours. Phase 1 consolidates
+                # them for real.
+                _nsw = dtrace.stopwatch()
+                _, _nrules, _nreport = normalize.normalize(user_text)
+                dtrace.record("normalize", text=route_text, rules=_nrules,
+                              wake=_nreport, identity=True, ms=_nsw(),
+                              because=normalize.because(_nreport))
                 t_low = route_text.strip().lower()
                 brain_lane = None          # set when the LLM/agent answers
                 ai_req = _ai_provider_request(route_text)
@@ -1239,10 +1394,17 @@ def run(recorder, speak, wake_word: str = "Hey Jarvis") -> None:
             except Exception:
                 lane = "error"
 
+            # Record WHICH matcher won and which others fired (H4). Uses the
+            # locals() snapshot taken where every matcher has been evaluated.
+            try:
+                route_reason = _record_route(lane, locals())
+            except Exception:
+                route_reason = None
+
             # One-line turn diagnostic: which subsystem handled the utterance.
             # When "X didn't work", this line is the first thing to check.
             print(f"[turn] lane={lane}  heard={user_text[:60]!r}")
-            _trace_turn(user_text, lane, reply)     # one JSONL record per turn
+            _trace_turn(user_text, lane, reply, route_reason)  # one row per turn
             print(f"Jarvis: {reply}")
             if reply:
                 state_bus.event(f"reply: {reply[:40]}")

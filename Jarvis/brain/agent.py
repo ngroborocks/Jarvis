@@ -35,6 +35,7 @@ _SAFE_TOOLS = (
     "window_restore", "window_maximize", "window_focus", "window_close",
     "file_search", "file_open", "file_read", "folder_list", "screen_capture",
     "screen_describe",      # the model's EYES — local VLM reads the screen
+    "screen_locate",        # EYES+coords — returns element boxes (read-only)
     "screen_click",         # its HANDS — vision-located click (danger targets
                             # confirm-gate inside the tool)
     "note_add", "note_read",  # real notes — kills the "note added" confab
@@ -65,6 +66,7 @@ _ARG_NAME = {
     "window_close": "title",
     "file_search": "query", "file_open": "path", "file_read": "path",
     "folder_list": "path", "obs_scene": "name", "screen_click": "target",
+    "screen_locate": "query",
     "note_add": "text",
     "task_add": "text", "task_done": "spec",
     "journal_add": "text", "reminder_add": "text", "flashcard_add": "spec",
@@ -164,6 +166,35 @@ def _is_live_data_question(text: str) -> bool:
         return True
     words = re.sub(r"[^a-z' ]", " ", t).split()
     return bool(words) and words[0] in _QUESTION_OPENERS
+
+
+def _dt(stage: str, **fields) -> None:
+    """Record one decision-trace field set. AUTHORIZED PHASE-0 HOOK (H5/H6/H7).
+
+    Additive and inert: it appends to the turn's trace row and returns nothing.
+    No caller's control flow, return value, or signature changes because of it,
+    and it swallows every error — the trace can never affect a turn."""
+    try:
+        from dispatch import dtrace
+        dtrace.record(stage, **fields)
+    except Exception:
+        pass
+
+
+def _tokens(resp: dict) -> dict:
+    """Generation counters from an Ollama response (the H14 data).
+
+    Read HERE rather than in brain/llm.py._publish_stats, which already computes
+    the same numbers for the HUD and then discards them: llm.py is named in the
+    operator's hard-stop list, so this lane reads `resp` directly instead. The
+    pure-chat lane (llm.think) therefore reports no tokens — a known, accepted
+    gap recorded in V6_PLAN rather than papered over."""
+    try:
+        ev, ns = resp.get("eval_count") or 0, resp.get("eval_duration") or 0
+        return {"eval_count": ev, "prompt_eval_count": resp.get("prompt_eval_count") or 0,
+                "tokens_per_sec": round(ev / (ns / 1e9), 1) if ns else None}
+    except Exception:
+        return {}
 
 
 def _schemas(search_ok: bool) -> list[dict]:
@@ -305,10 +336,18 @@ _ACTION_WORDS = ("open", "close", "minimize", "maximize", "restore", "focus",
 
 
 def _wants_smart_lane(text: str) -> bool:
+    # H5: this function returns False for FIVE distinct reasons, all of which
+    # previously collapsed into the same unlogged False. Each _dt() below names
+    # the one that fired. The returns themselves are unchanged.
     if _SMART_LANE in ("off", "0", "no", "false"):
+        _dt("route", smart_lane=False,
+            smart_lane_because=f"JARVIS_SMART_LANE={_SMART_LANE!r} (off)")
         return False
     t = text.lower()
     if any(w in t for w in _ACTION_WORDS):
+        hit = next(w for w in _ACTION_WORDS if w in t)
+        _dt("route", smart_lane=False,
+            smart_lane_because=f"action word {hit!r} present — actions stay local")
         return False                              # actions stay local
     # Rule #6: Grok/Gemini are web-grounded, so escalating here IS web search.
     # Gate it behind the SAME explicit-trigger words as the tool gate
@@ -316,13 +355,24 @@ def _wants_smart_lane(text: str) -> bool:
     # (falls through to the local tool loop, where search_ok is also False).
     # This closes "no auto cloud search" without an explicit trigger.
     if not _SEARCH_INTENT.search(text):
+        _dt("route", smart_lane=False,
+            smart_lane_because="no explicit search intent — rule #6 keeps the "
+                               "turn fully local")
         return False
     if len(text.split()) < 9:
+        _dt("route", smart_lane=False,
+            smart_lane_because=f"{len(text.split())} words < 9-word complexity "
+                               f"threshold")
         return False
     try:
         from tools import search_router
-        return search_router.is_complex(text)
-    except Exception:
+        complex_ = search_router.is_complex(text)
+        _dt("route", smart_lane=bool(complex_),
+            smart_lane_because=f"search_router.is_complex={complex_}")
+        return complex_
+    except Exception as e:
+        _dt("route", smart_lane=False,
+            smart_lane_because=f"search_router unavailable ({type(e).__name__})")
         return False
 
 
@@ -492,10 +542,30 @@ def respond(user_text: str) -> str:
     msgs.append({"role": "user", "content": user_text})
 
     try:
-        resp = ollama.chat(model=llm.MODEL, messages=msgs,
-                           tools=_schemas(search_ok))
+        _sch = _schemas(search_ok)
+        # H6: the single most consequential unlogged decision in the system.
+        # Without it, "it should have searched and didn't" cannot distinguish
+        # THE GATE WAS CLOSED from THE MODEL DECLINED. Names as well as count,
+        # so a tool silently missing from the registry is visible too.
+        _dt("prompt",
+            tools_offered=[s["function"]["name"] for s in _sch],
+            tools_offered_count=len(_sch), search_tools_offered=search_ok,
+            memory_messages=len(msgs), model=llm.MODEL,
+            because=("utterance matched _SEARCH_INTENT — gated search schemas "
+                     "ATTACHED (rule #6 turn gate open)" if search_ok else
+                     "no _SEARCH_INTENT match — gated search schemas WITHHELD, "
+                     "so the web is physically unreachable this turn"))
+        resp = ollama.chat(model=llm.MODEL, messages=msgs, tools=_sch)
         msg = resp["message"]
         calls = list(msg.get("tool_calls") or [])
+        # H7: the FIRST reply. A tool turn asks the model twice (act, then wrap
+        # up) and only the last reply survived, so the model's opening move —
+        # including a refusal or narrated tool call that got retried away — was
+        # invisible.
+        _dt("model", first_content=(msg.get("content") or "")[:400],
+            first_tool_calls=[(c.get("function") or {}).get("name")
+                              for c in calls],
+            tokens=_tokens(resp))
 
         if not calls:
             reply = (msg.get("content") or "").strip() or "Sir?"
@@ -524,6 +594,12 @@ def respond(user_text: str) -> str:
                          "with no tool syntax, no JSON, no meta commentary.")
             if nudge:
                 # Retry once with the corrective nudge; take what it produces.
+                # H7: record WHY the retry fired — a refusal reflex and a
+                # narrated (never-made) tool call are different failures, and
+                # both were previously only visible on stdout.
+                _dt("model", retry={"trigger": ("refusal" if _REFUSAL_RE.search(reply)
+                                                else "meta_talk"),
+                                    "replaced_content": reply[:200]})
                 msgs.append({"role": "assistant", "content": reply})
                 msgs.append({"role": "user", "content": nudge})
                 resp = ollama.chat(model=llm.MODEL, messages=msgs,
@@ -537,6 +613,13 @@ def respond(user_text: str) -> str:
                     print("[agent] honesty chokepoint: no tool ran but the reply "
                           "claimed/fabricated one — replaced with honest decline")
                     reply = honest
+                # The production equivalent of eval_local's `chokepoint` field:
+                # a fabricated success caught in real usage, not just on the
+                # holdout. Same vocabulary so one detector serves both.
+                _dt("reply",
+                    chokepoint=("fabricated_success" if honest is not None
+                                else "clean"),
+                    tokens=_tokens(resp))
                 llm._publish_stats(resp)
                 llm.record_exchange(user_text, reply)
                 return reply
