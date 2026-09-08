@@ -26,6 +26,15 @@ def enabled() -> bool:
     return os.getenv("JARVIS_ROUTER", "0").strip().lower() in _TRUE
 
 
+def normalize_bucket(label: str) -> str:
+    """Canonical BUCKETS spelling: 'long_horizon' / 'LONG-HORIZON' -> 'long-horizon'.
+    Raises ValueError for anything that is not a bucket."""
+    s = str(label or "").strip().lower().replace("_", "-")
+    if s not in BUCKETS:
+        raise ValueError(f"not a router bucket: {label!r}")
+    return s
+
+
 def predict(text: str) -> dict:
     """Bucket for `text`. Shape: {"bucket", "proba": {bucket: p}, "trained", "reason"}.
     Never raises. With the flag off (or no trained head) -> standard, untrained."""

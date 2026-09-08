@@ -46,3 +46,6 @@ logs/*.err
 # Kept intentionally (tracked): scripts/, configs/, data/*.jsonl, logs/*.txt|*.log,
 # REPORT.md, requirements-lock.txt, and the *.py source.
 data/train_real.jsonl
+
+# Director trainer embedding cache (regenerated from the labels on demand)
+router/embed_cache.npz

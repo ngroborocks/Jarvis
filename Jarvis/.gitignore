@@ -7,3 +7,6 @@ file_index.json
 vault/dispatch_log/
 # Interaction trace for later distillation — grows unbounded, never committed.
 vault/traces/
+
+# Router head (trained locally by router/train_labels.py; promoted by hand, never committed)
+router/head*.npz
