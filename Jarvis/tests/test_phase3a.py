@@ -142,11 +142,34 @@ def test_ai_search_gated_and_no_key():
         assert False, "ai_search ran without opt-in"
     except registry.ToolError:
         pass
-    # No key configured in the test env -> has_key() is False (so web_search would
-    # fall back to DuckDuckGo rather than erroring).
-    assert ai_search.has_key("gemini") is False
-    assert ai_search.has_key("grok") is False
-    print("ok  ai_search gated + no-key detection")
+    # has_key() reads module-level attributes on tools.config that were loaded
+    # from the machine's real .env at import time. Stub them here so the result
+    # does not depend on whether this box happens to have a key configured.
+    from tools import config
+    saved = (config.GEMINI_API_KEY, config.GROK_API_KEY, config.AI_SEARCH_PROVIDER)
+    try:
+        # No key -> has_key() is False (so web_search would fall back to
+        # DuckDuckGo rather than erroring).
+        config.GEMINI_API_KEY = ""
+        config.GROK_API_KEY = ""
+        config.AI_SEARCH_PROVIDER = "gemini"
+        assert ai_search.has_key("gemini") is False
+        assert ai_search.has_key("grok") is False
+        assert ai_search.has_key() is False          # default provider path
+        # Key present -> has_key() is True, and only for that provider.
+        config.GEMINI_API_KEY = "stub-gemini-key"
+        assert ai_search.has_key("gemini") is True
+        assert ai_search.has_key("grok") is False
+        assert ai_search.has_key() is True
+        config.AI_SEARCH_PROVIDER = "grok"
+        assert ai_search.has_key() is False          # default follows provider
+        config.GROK_API_KEY = "stub-grok-key"
+        assert ai_search.has_key() is True
+        assert ai_search.has_key("unknown") is False
+    finally:
+        (config.GEMINI_API_KEY, config.GROK_API_KEY,
+         config.AI_SEARCH_PROVIDER) = saved
+    print("ok  ai_search gated + stubbed key detection")
 
 
 def test_phase4_tools_registered():
