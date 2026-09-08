@@ -334,7 +334,7 @@ so none of this can affect it.
 ### Phase 0 — Flagged for hardware testing
 
 The fast-moving voice libraries are isolated behind single factory functions and
-should be confirmed on Mick's machine:
+should be confirmed on Neil's machine:
 - **Wake word** (`voice/stt.py`): uses openWakeWord with the bundled *"hey jarvis"*
   model (`wakeword_backend="openwakeword"`, no Picovoice key). If detection is
   flaky, download the `hey_jarvis` `.onnx` and pass its path to `make_recorder`.

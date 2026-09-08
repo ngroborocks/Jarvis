@@ -33,7 +33,7 @@ import ollama
 MODEL = "llama3.1:8b"
 WAKE_WORD = "jarvis"
 PERSONA = (
-    "You are Jarvis, a concise local voice assistant for Mick. "
+    "You are Jarvis, a concise local voice assistant for Neil. "
     "Keep replies short and speakable - no markdown, no lists, no emojis."
 )
 JOURNAL = "journal.md"                       # working-memory log (see spec sec.7)

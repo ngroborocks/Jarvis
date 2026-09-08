@@ -26,11 +26,7 @@ shape is two layers: a frontier-class planner on top, distilled small local
 specialists doing the work. Truthfulness is architectural — an honesty chokepoint
 blocks any success/state claim the real tool results don't support.
 
-The assistant is built for Mick; the boss issuing work packets is Neil.
-<!-- CONFLICT: the original build brief names the end user "Mick" throughout
-(persona edits, hardware tests) while the standing-context doc names "Neil" as
-the boss/operator. Both names kept; confirm whether these are the same person
-(nickname) or two people, and normalise. -->
+The assistant is built for Neil, who is also the boss issuing the work packets.
 
 ## Stack
 
@@ -70,7 +66,7 @@ the boss/operator. Both names kept; confirm whether these are the same person
   `llama3.1:8b` — which V6_PLAN lists as a Phase-0 debt, not a decision. The
   live pick is `OLLAMA_MODEL` in `.env`.
 - **Persona:** concise, dry, helpful — "Jarvis." No markdown/lists/emojis in
-  spoken replies. (Mick will edit the persona string.)
+  spoken replies. (Neil will edit the persona string.)
 - **OS:** Windows (kill switches via AutoHotkey v2).
 - **Language:** Python 3.11+.
 - **GPU split is deliberate:** 5090 = inference + future QLoRA; 4070 Ti = voice +
@@ -153,7 +149,7 @@ router, agent dispatch.
    runtime.
 4. **Don't trust your memory for fast-moving voice libraries** (RealtimeSTT,
    Kokoro). Verify calls against current docs, or isolate them behind a function
-   and flag them for Mick to test.
+   and flag them for Neil to test.
 5. **Mute the mic while TTS is playing** (or the wake word triggers on Jarvis's
    own voice).
 6. **Web search is gated:** never in the default toolset; only on an explicit
