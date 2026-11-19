@@ -48,3 +48,33 @@ Desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# --- Private working notes (kept on disk, not published) ---
+CLAUDE.md
+HANDOFF.md
+BACKLOG.md
+DECISIONS.md
+AUDIT_REPORT.md
+REPO_STATE_REPORT.md
+TEST_SETUP_REPORT.md
+WORKTREE_DECISION.md
+DUPLICATES_AUDIT.md
+V4_TRAINING_SUMMARY_AND_NEXT_STEPS.md
+MIT Maker Portfolio Assets*
+_quarantine/
+/jarvis_phase0.py
+.claude/
+Jarvis/handoff.md
+Jarvis/_planning/
+Jarvis/.coderabbit.yaml
+
+# --- Personal vault content (only the folder skeleton is tracked) ---
+Jarvis/vault/raw/*
+Jarvis/vault/outputs/*
+Jarvis/vault/wiki/*
+!Jarvis/vault/*/.gitkeep
+
+# --- Local training scratch ---
+Jarvis/unsloth_compiled_cache/
+training/_corrupt_quarantine/
+training/_scratch_runs/

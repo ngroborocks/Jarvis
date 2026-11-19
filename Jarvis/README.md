@@ -1,7 +1,9 @@
 # Jarvis
 
-A local-first, voice-driven assistant. See `CLAUDE.md` for architecture and the
-phase plan; `jarvis-build-spec.md` for the full design rationale.
+A local-first, voice-driven assistant. Quick start: run `run_me.ps1` from the repo
+root (see the [top-level README](../README.md)). Full design rationale:
+[`docs/BUILD_SPEC.md`](../docs/BUILD_SPEC.md). The sections below are the build log,
+phase by phase.
 
 ## Phase 0 — Talk loop + GPU launcher
 
@@ -153,11 +155,11 @@ To test budget refusal, set `JARVIS_BUDGET_USD=0` in `.env` → dispatch should 
 
 Dispatched jobs run in `CLAUDE_WORKDIR` (default `~\jarvis_jobs`, created on first
 run) — **never** inside the Jarvis project folder. Dispatch refuses if you point
-`CLAUDE_WORKDIR` inside `C:\Users\NEILG\Desktop\Jarvis\` (rule #8).
+`CLAUDE_WORKDIR` inside the Jarvis project folder (rule #8).
 
 ### Self-modification protection (rule #8)
 
-Jarvis must never edit its own source. Three layers enforce it (see CLAUDE.md):
+Jarvis must never edit its own source. Three layers enforce it:
 software guards in `security/paths.py` (always on), the safe dispatch workdir
 above, and an **optional OS-level ACL lock** you apply by hand:
 
@@ -440,8 +442,8 @@ the vault.
 
 ## Skill tree (lazy-loaded capabilities)
 
-`skills/<branch>/<skill-name>/SKILL.md` scaffolds the catalog from
-`_planning/jarvis_skill_catalog.md` — **86 skills across 15 branches**. Each
+`skills/<branch>/<skill-name>/SKILL.md` scaffolds the skill catalog —
+**86 skills across 15 branches**. Each
 `SKILL.md` has YAML frontmatter (`name`, `description`); the `description` is the
 catalog one-liner the router matches against to lazy-load only the skill the
 moment needs. These are **stubs** (intent + `## TODO`) — the smart lane (Claude)
